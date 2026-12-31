@@ -1,14 +1,15 @@
 // Reads raw Google and Adobe hits into plain names, and checks them. No network, no page access.
 import { isClassic, isEdge, parseClassic, parseEdge, checkAdobe } from './adobe.js';
+import { vendorOf, parseVendor, idName, fullName } from './vendors.js';
 const PAGE = { dl: 'Page address', dt: 'Page title', dr: 'Page before' };
 const VISIT = { gcs: 'Consent', cid: 'Visitor ID', uid: 'User ID', sid: 'Session ID', sct: 'Session number', seg: 'Engaged session', _ss: 'Session start', _fv: 'First visit', _et: 'Engaged time (ms)', ul: 'Language', sr: 'Screen size', tt: 'Traffic type', _dbg: 'Debug mode' };
 const ITEM = { id: 'item_id', nm: 'item_name', br: 'item_brand', ca: 'item_category', c2: 'item_category2', c3: 'item_category3', c4: 'item_category4', c5: 'item_category5', va: 'item_variant', pr: 'price', qt: 'quantity', ds: 'discount', cp: 'coupon', ln: 'item_list_name', li: 'item_list_id', lp: 'index', af: 'affiliation', lo: 'location_id', pi: 'promotion_id', pn: 'promotion_name', cn: 'creative_name', cs: 'creative_slot' };
 const CONSENT = { G111: 'Analytics yes, ads yes', G101: 'Analytics yes, ads no', G110: 'Analytics no, ads yes', G100: 'Analytics no, ads no' };
 
-export function isHit(url) {
+export function isHit(url, own) {
   const u = new URL(url);
   if (isClassic(u) || isEdge(u)) return 'Adobe';
-  return /\/g\/(s\/)?collect$/.test(u.pathname) && u.hostname !== 'stats.g.doubleclick.net' && /^G-/.test(u.searchParams.get('tid') || '') ? 'Google' : '';
+  return /\/g\/(s\/)?collect$/.test(u.pathname) && u.hostname !== 'stats.g.doubleclick.net' && /^G-/.test(u.searchParams.get('tid') || '') ? 'Google' : vendorOf(u, own);
 }
 
 function readItem(s) {
@@ -23,10 +24,11 @@ function readItem(s) {
   return it;
 }
 
-export function parseHit(url, body = '', sorted = false) {
+export function parseHit(url, body = '', sorted = false, own = []) {
   const u = new URL(url), out = [];
   if (isClassic(u)) return parseClassic(u, body, sorted);
   if (isEdge(u)) return parseEdge(u, body);
+  if (isHit(url) !== 'Google') return parseVendor(u, body, own);
   const lines = body.split(/\r?\n/).filter(l => l.trim());
   for (const line of lines.length ? lines : ['']) {
     const q = new URLSearchParams(u.search);
@@ -49,7 +51,9 @@ export function parseHit(url, body = '', sorted = false) {
 const MONEY = ['value', 'currency'];
 const NEEDS = { purchase: ['transaction_id', ...MONEY], refund: ['transaction_id', ...MONEY], add_to_cart: MONEY, remove_from_cart: MONEY, view_cart: MONEY, view_item: MONEY, begin_checkout: MONEY, add_shipping_info: MONEY, add_payment_info: MONEY, add_to_wishlist: MONEY };
 const PRODUCTS = new Set(['purchase', 'add_to_cart', 'remove_from_cart', 'view_cart', 'view_item', 'view_item_list', 'select_item', 'begin_checkout', 'add_shipping_info', 'add_payment_info', 'add_to_wishlist']);
-const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}/i;
+// Bounded on purpose: an open-ended pattern takes seconds on the very long values some sites send
+const EMAIL = /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/i;
+const hasMail = v => { const t = String(v); if (t.includes('@') && EMAIL.test(t)) return true; if (!/%(?:25)*40/.test(t)) return false; const p = plain(t); return p.includes('@') && EMAIL.test(p); };
 const plain = v => { try { return decodeURIComponent(v); } catch { return v; } };
 const same = h => JSON.stringify([h.details, h.items, h.page, h.vars, h.context]);
 
@@ -61,7 +65,8 @@ export function check(hits) {
     if (h.state === 'blocked') add('bad', `${h.event} did not reach ${h.tool}`, 'Something in this browser stopped it, often an ad blocker.');
     let order;
     if (h.tool === 'Adobe') order = checkAdobe(h, add);
-    else {
+    else if (h.tool === 'Meta') { if (h.event === 'Purchase') for (const k of MONEY) if (!h.details[k]) add('bad', `Meta Purchase has no ${k}`, 'Meta needs this to report sales.'); }
+    else if (h.tool === 'Google') {
     for (const k of NEEDS[h.event] || []) if (!h.details[k]) add('bad', `${h.event} has no ${k}`, k === 'transaction_id' ? 'Without an order number, Google cannot remove repeated purchases.' : 'Google needs this to report money correctly.');
     if (h.details.value && isNaN(Number(h.details.value))) add('bad', `${h.event}: value is not a number`, `It says “${h.details.value}”.`);
     if (h.details.currency && !/^[A-Z]{3}$/.test(h.details.currency)) add('bad', `${h.event}: currency is not right`, `It says “${h.details.currency}”. It should be three capital letters, such as INR.`);
@@ -72,8 +77,8 @@ export function check(hits) {
     for (const [k, v] of Object.entries(h.details)) if (v.length > 100 && !/^page_|^link_url$/.test(k)) add('warn', `${h.event}: ${k} is too long`, `It has ${v.length} letters. Standard Google Analytics keeps the first 100.`);
     order = h.event === 'purchase' && h.details.transaction_id;
     }
-    const mail = h.raw.find(([, v]) => EMAIL.test(plain(v)));
-    if (mail) add('bad', 'An email address is being sent', `Found in “${PAGE[mail[0]] || (/^pr\d/.test(mail[0]) ? 'Products' : h.tool === 'Adobe' ? ({ g: 'Page address', r: 'Page before' }[mail[0]] || mail[0].replace(/^v(?=\d)/, 'eVar').replace(/^c(?=\d)/, 'prop')) : mail[0].replace(/^[eu]pn?\./, ''))}”. ${h.tool === 'Adobe' ? 'Personal data should not go to analytics unless your privacy rules allow it.' : 'Google does not allow personal data.'}`);
+    const mail = h.raw.find(([, v]) => hasMail(v));
+    if (mail) add('bad', 'An email address is being sent', `Found in “${PAGE[mail[0]] || (/^pr\d/.test(mail[0]) ? 'Products' : h.tool !== 'Google' && h.tool !== 'Adobe' ? mail[0] : h.tool === 'Adobe' ? ({ g: 'Page address', r: 'Page before' }[mail[0]] || mail[0].replace(/^v(?=\d)/, 'eVar').replace(/^c(?=\d)/, 'prop')) : mail[0].replace(/^[eu]pn?\./, ''))}”. ${h.tool !== 'Google' ? 'Personal data should not go to analytics unless your privacy rules allow it.' : 'Google does not allow personal data.'}`);
     if (order) order = `${h.tool}|${h.id}|${order}`;
     const key = `${h.id}|${h.event}|${same(h)}`, before = seen.get(key);
     if (order && orders.has(order)) add('bad', `Order ${h.details.transaction_id || h.details.purchaseID} was sent twice`, `The same order is in hit ${orders.get(order)}.`);
@@ -90,7 +95,7 @@ export function check(hits) {
 }
 
 const products = h => Object.assign({}, ...h.items.map((it, i) => Object.fromEntries(Object.entries(it).map(([k, v]) => [h.items.length > 1 ? `${i + 1}. ${k}` : k, v]))));
-export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['eVars and props', h => h.vars], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Sending', h => ({ Tool: h.tool === 'Adobe' ? 'Adobe Analytics' + (h.sdk ? ' (Web SDK)' : '') : 'Google Analytics', [h.tool === 'Google' ? 'Measurement ID' : h.sdk ? 'Datastream' : 'Report suite']: h.id, 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
+export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['eVars and props', h => h.vars], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Sending', h => ({ Tool: fullName(h.tool) + (h.sdk ? ' (Web SDK)' : ''), ...(h.id ? { [h.sdk ? 'Datastream' : idName(h.tool)]: h.id } : {}), 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
 // Rows for the table and for Excel: [group, name, values per hit]
 export function table(hits) {
   const rows = [];
@@ -113,13 +118,13 @@ export function asCsv(hits) {
 }
 
 // Everything a developer needs to look into a problem, as plain text. Email addresses are left out on purpose.
-const hide = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), '(email hidden)').replace(/[\w.+-]+%(?:25)*40[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, '(email hidden)');
+const hide = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), '(email hidden)').replace(/[\w.+-]{1,64}%(?:25)*40[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/gi, '(email hidden)');
 export function report(h, faults, when, browser, layer) {
   const l = [], line = (k, v) => v && l.push(`${k}: ${v}`);
   l.push(faults.length ? 'PROBLEM' : 'HIT TO LOOK AT');
   for (const f of faults) l.push(`- ${f.title}. ${f.why}`);
   l.push('', 'WHERE'); line('Page', h.page['Page address'] || h.seenOn); line('Page name', h.page['Page name'] || h.page['Page title']); line('Time', when); line('Browser', browser);
-  l.push('', 'HIT'); line('Event', h.event); line('Tool', h.tool === 'Adobe' ? 'Adobe Analytics' : 'Google Analytics'); line('Sent to', `${h.id} (${h.host})`);
+  l.push('', 'HIT'); line('Event', h.event); line('Tool', fullName(h.tool)); line('Sent to', h.id ? `${h.id} (${h.host})` : h.host);
   for (const [g, get] of GROUPS) if (!['Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(k, v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
   if (layer) l.push('', 'LAST IN THE DATA LAYER BEFORE THIS HIT', layer.length > 3000 ? layer.slice(0, 3000) + '…' : layer);
   return hide(l.join('\n'));

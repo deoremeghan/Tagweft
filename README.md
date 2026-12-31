@@ -1,10 +1,10 @@
-# TagWeft: Google and Adobe Analytics debugger
+# TagWeft: analytics tag debugger
 
-**Version 1.4.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.5.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
-A free Chrome extension for checking Google Analytics 4 and Adobe Analytics on a website. Each time a page tells its analytics tool that something happened (a page was seen, a product went into the bag, an order was placed), it sends a small message called a hit. This tool shows you those hits as they leave your browser, in plain names, and points out what looks wrong.
+A free Chrome extension for checking the analytics on a website: Google Analytics 4, Adobe Analytics, Amplitude and others. Each time a page tells its analytics tool that something happened (a page was seen, a product went into the bag, an order was placed), it sends a small message called a hit. This tool shows you those hits as they leave your browser, in plain names, and points out what looks wrong.
 
 It opens in its own window beside the website, with one column per hit, so you can compare them side by side. The name comes from weaving: the weft is the thread that runs across the loom.
 
@@ -23,15 +23,16 @@ It opens in its own window beside the website, with one column per hit, so you c
 3. Click **Load unpacked** and choose the `extension` folder.
 4. Open a website, click the TagWeft icon, then **Reload the page**.
 
-To update: replace the folder, then press the reload arrow on `chrome://extensions`.
+To update: replace the folder, or run `git pull` in it. An open TagWeft window notices the new version, offers it, and opens again by itself. If the window is closed, press the reload arrow on `chrome://extensions`.
 
 ## What it does
 
 - **Summary:** the Google and Adobe properties on the page with the hits each one got, Tag Manager, Google Ads and Adobe Tags, consent, and events so far.
-- **Network:** every hit side by side, with search and an event filter. Switch between Google and Adobe, or pick one property or report suite. Click a hit's name to see all of it.
+- **Network:** every hit side by side, with search and an event filter. Switch between the tools, or pick one property or report suite. Click a hit's name to see all of it.
 - **Copy:** one click copies any name or value. The button on a hit copies the whole hit, or the request exactly as sent.
 - **Download:** Excel, CSV (one row per hit) or a picture of the window. The picture can also be copied.
 - **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Copies such as `D=c3` show the real value, with the copy beside it. Hits to several report suites are counted for each.
+- **Other tools:** Amplitude, Segment and Mixpanel. Ad pixels have a place of their own: Meta, TikTok, Google Ads, Microsoft Ads, Pinterest and LinkedIn. Under **Summary → Add a tool** you can add any other tool by part of its address.
 - **Checks:** missing order numbers, values or products, hits and page views sent twice, email addresses being sent, blocked hits, names and values that are too long.
 - **Data layer:** what the page handed over before each hit, from `dataLayer`, `adobeDataLayer`, `digitalData` and `utag_data`. It is only read, never changed.
 - **Report:** the problem, page, hit, last data layer entry and a picture, ready for a ticket. Email addresses are hidden in the text.
@@ -59,7 +60,7 @@ One row for each event and detail. **Tag plan → Download example** gives a rea
 
 ## Privacy
 
-It asks for access to all websites because it works on any site. It reads hits and the data layer only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan is kept in your browser until you remove it.
+It asks for access to all websites because it works on any site. It reads hits and the data layer only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan and the tools you add are kept in your browser until you remove it.
 
 ## Limits
 
@@ -73,7 +74,7 @@ It asks for access to all websites because it works on any site. It reads hits a
 
 ## Status
 
-This is an early version. It passes its tests on a practice shop, with stand-ins for Google and Adobe. It has not been widely tried on real websites yet. If something looks wrong, please open an issue with the website's address and what you expected to see, and leave out personal data.
+This is an early version. It passes its tests on a practice shop, with stand-ins for the tools. It has read real Google and Adobe hits; the other tools have only been tried with practice hits. It has not been widely tried on real websites yet. If something looks wrong, please open an issue with the website's address and what you expected to see, and leave out personal data.
 
 ## Tests
 
@@ -84,6 +85,7 @@ cd test && mkdir -p tls
 openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/k.pem -out tls/c.pem -days 30 -subj /CN=test
 node plan.mjs
 node adobe.mjs
+node vendors.mjs
 node e2e.mjs
 ```
 
@@ -91,4 +93,4 @@ node e2e.mjs
 
 [MIT](LICENSE). You can use, change and share it freely, as long as you keep the copyright and licence text. It comes without any warranty.
 
-Not affiliated with, or endorsed by, Google or Adobe. Google Analytics is a trademark of Google LLC. Adobe and Adobe Analytics are trademarks of Adobe.
+Not affiliated with, or endorsed by, any of the companies named here. Google Analytics is a trademark of Google LLC. Adobe and Adobe Analytics are trademarks of Adobe.

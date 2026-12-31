@@ -1,6 +1,7 @@
 import { parseHit, isHit, check, table, asText, asSent, asCsv, report, GROUPS } from './hits.js';
 import { workbook } from './xlsx.js';
-import { pageLayers, added, flatten, titleOf } from './layer.js';
+import { fullName, idName, BUILT_IN } from './vendors.js';
+import { pageLayers, added, changes, flatten, titleOf } from './layer.js';
 import { loadPlan, readPlan, judge, saysWrong, example, planFrom, results } from './plan.js';
 
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
@@ -8,6 +9,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const short = (a, site) => { try { const u = new URL(a); return (site ? u.host : '') + u.pathname + u.search; } catch { return a; } };
 const noIds = () => ({ ga: new Set(), gtm: new Set(), ads: new Set(), aa: new Set(), dtm: new Set() });
+let own = [], load = 0;
 let layer = [], layerKnown = {}, layerId = 1, layerTurn = 0, reading = false;
 let plan = null, planName = '', verdict = null;
 let hits = [], wrong = [], byRequest = new Map(), next = 1, start = 0, newPage = false, dropped = false;
@@ -21,6 +23,21 @@ const text = d => {
   if (b.raw) { const t = new TextDecoder(); return b.raw.map(p => p.bytes ? t.decode(p.bytes, { stream: true }) : '').join('') + t.decode(); }
   return b.formData ? new URLSearchParams(Object.entries(b.formData).flatMap(([k, v]) => v.map(y => [k, y]))).toString() : '';
 };
+// Some tools squeeze their hits first (gzip). They are opened a moment later and put in place of the unread one.
+const first = d => { const b = d.requestBody?.raw?.[0]?.bytes; return b && new Uint8Array(b); };
+const isPacked = d => { const b = first(d); return !!b && b[0] === 0x1f && b[1] === 0x8b; };
+async function unpack(d, empty) {
+  try {
+    const sent = await new Response(new Blob(d.requestBody.raw.map(p => p.bytes)).stream().pipeThrough(new DecompressionStream('gzip'))).text(), i = hits.indexOf(empty);
+    if (i < 0) return;
+    const { n, at, host, seenOn, t, load: l, state, status, url, first: f } = empty, got = parseHit(d.url, sent, false, own).map((h, k) => ({ ...h, url, body: sent, n: k ? next++ : n, at, host, seenOn, t, load: l, state, status, first: k ? undefined : f }));
+    hits.splice(i, 1, ...got); if (byRequest.has(d.requestId)) byRequest.set(d.requestId, got); later();
+  } catch { /* stays unread */ }
+}
+// Ad pixels are many: they get their own room, so they never push out analytics hits
+function trim() {
+  for (const [ad, max] of [[false, MAX], [true, 300]]) { const n = hits.filter(h => !!h.ad === ad).length - max; if (n > 0) { let left = n; hits = hits.filter(h => !!h.ad !== ad || left-- <= 0); if (!ad) dropped = true; } }
+}
 function noteTag(url) {
   const u = new URL(url), id = u.searchParams.get('id') || '';
   if (/\/gtm\.js$/.test(u.pathname) || /\/gtag\/js$/.test(u.pathname)) addId(id);
@@ -34,21 +51,25 @@ function addId(id) {
 chrome.webRequest.onBeforeRequest.addListener(d => {
   if (d.tabId !== tab) return;
   noteTag(d.url);
-  if (!isHit(d.url)) return;
+  if (!isHit(d.url, own)) return;
   const known = byRequest.get(d.requestId);
   // Debug mode sends the same request on again with a mark: update it, never count it twice.
   // Adobe can answer with a redirect to the same hit; the first one is complete, so the second is passed over.
-  if (known && known[0]?.tool === 'Adobe') return;
+  if (known && known[0]?.tool !== 'Google') return;
   if (known) { const again = parseHit(d.url, text(d)); if (again.length === known.length) known.forEach((h, i) => Object.assign(h, again[i])); return later(); }
   start ||= d.timeStamp;
   const sent = text(d);
-  const got = parseHit(d.url, sent, !!d.requestBody?.formData).map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, host: new URL(d.url).hostname, seenOn: page.url, t: d.timeStamp, state: 'waiting' }));
+  let read;
+  try { read = parseHit(d.url, sent, !!d.requestBody?.formData, own); }
+  catch (e) { read = [{ tool: isHit(d.url, own), id: '', ids: [], event: 'Hit that could not be read', unread: true, page: {}, details: { Reason: e.message }, vars: {}, context: {}, items: [], user: {}, visit: {}, sentAs: {}, raw: [['address', d.url], ['body', sent]] }]; }
+  const got = read.map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, host: new URL(d.url).hostname, seenOn: page.url, t: d.timeStamp, load, state: 'waiting' }));
   if (newPage && got.length) { got[0].first = hits.length > 0; newPage = false; }
   byRequest.set(d.requestId, got);
-  got.forEach(h => h.tool === 'Adobe' ? h.ids.forEach(x => ids.aa.add(x)) : addId(h.id));
+  got.forEach(h => h.tool === 'Adobe' ? h.ids.forEach(x => ids.aa.add(x)) : /^Google/.test(h.tool) && addId(h.id));
   hits.push(...got);
   readLayer(d.timeStamp);
-  if (hits.length > MAX) { hits = hits.slice(-MAX); dropped = true; }
+  if (got[0]?.unread && isPacked(d)) unpack(d, got[0]);
+  trim();
   later();
 }, { urls: ['http://*/*', 'https://*/*'] }, ['requestBody']);
 const finish = (d, state, status) => { const g = byRequest.get(d.requestId); if (g) { g.forEach(h => { h.state = state; h.status = status; }); byRequest.delete(d.requestId); later(); } };
@@ -59,7 +80,7 @@ chrome.webNavigation.onCommitted.addListener(d => {
   if (d.frameId !== 0) return;
   if (d.tabId !== tab) return follow();
   if (!st.keep) clear();
-  newPage = true; layerKnown = {}; layerTurn++;
+  newPage = true; load++; layerKnown = {}; layerTurn++;
   ids = noIds();
   readTab();
 });
@@ -97,7 +118,7 @@ async function readLayer(hitTime) {
     for (const [src, x] of Object.entries(r.result)) {
       const old = layerKnown[src]; layerKnown[src] = x;
       const more = x.list ? added(old?.all || [], x.all) : x.all;
-      more.forEach(s => { const value = JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); any = true; });
+      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); any = true; });
     }
     if (layer.length > 1000) layer = layer.slice(-1000);
     if (any) later();
@@ -122,7 +143,7 @@ function clear() { hits = []; layer = []; wrong = []; byRequest.clear(); next = 
 async function connect(id, following) {
   if (id == null || id === tab) return;
   const debug = st.debug;
-  tab = id; ids = noIds(); layerKnown = {}; layerTurn++;
+  tab = id; load++; ids = noIds(); layerKnown = {}; layerTurn++;
   // Glancing at another tab must not lose the list; clicking the icon on another tab starts a fresh one.
   if (following && st.keep) newPage = true;
   else { clear(); st.hide.clear(); st.q = ''; st.tool = 'All'; st.prop = ''; }
@@ -156,38 +177,42 @@ const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Ch
 const list = s => [...s].join(', ') || 'None found';
 const none = () => page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the TagWeft icon on its tab.</p></div>`
   : !page.ok ? `<div class="empty"><b>Chrome does not let tools look at this page</b><p>Go to a website in that tab, or click the TagWeft icon on another tab.</p></div>`
-  : `<div class="empty"><b>No Google or Adobe hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><button class="btn" data-do="reload">Reload the page</button></div>`;
-const shown = () => hits.filter(h => !st.hide.has(h.event) && (st.tool === 'All' || h.tool === st.tool) && (!st.prop || h.ids.includes(st.prop)));
+  : `<div class="empty"><b>No hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><button class="btn" data-do="reload">Reload the page</button></div>`;
+// All means all analytics; ad pixels have a place of their own, unless there is nothing else
+const onlyAds = () => hits.length > 0 && hits.every(h => h.ad);
+const inTool = h => st.tool === 'All' ? !h.ad || onlyAds() : st.tool === 'Ads' ? h.ad : h.tool === st.tool;
+const shown = () => hits.filter(h => !st.hide.has(h.event) && inTool(h) && (!st.prop || h.ids.includes(st.prop)));
 const perId = l => { const o = {}; l.forEach(h => h.ids.forEach(x => { o[x] = (o[x] || 0) + 1; })); return o; };
 // Every property seen: with several, each gets its own count
 const byId = (l, set, one, many) => { const c = perId(l), all = [...new Set([...set, ...Object.keys(c)])]; return all.length < 2 ? { [one]: all[0] || 'None found', 'Hits seen': l.length } : { [many]: `${all.length} on this page`, ...Object.fromEntries(all.map(x => [x, `${c[x] || 0} ${c[x] === 1 ? 'hit' : 'hits'}`])) }; };
 
 const VIEW = {
   summary() {
-    const g = hits.filter(h => h.tool === 'Google'), a = hits.filter(h => h.tool === 'Adobe'), last = g.at(-1), lastA = a.at(-1), ev = {};
-    hits.forEach(h => { ev[h.event] = (ev[h.event] || 0) + 1; });
+    const g = hits.filter(h => h.tool === 'Google'), a = hits.filter(h => h.tool === 'Adobe'), last = g.at(-1), lastA = a.at(-1), ev = {}, others = [...new Set(hits.map(h => h.tool))].filter(t => t !== 'Google' && t !== 'Adobe').sort().map(t => { const l = hits.filter(h => h.tool === t), i = Object.keys(perId(l)); return [t, `${l.length} ${l.length === 1 ? 'hit' : 'hits'}${i.length ? `, ${idName(t)} ${i.join(', ')}` : ''}`]; });
+    hits.filter(h => !h.ad || onlyAds()).forEach(h => { ev[h.event] = (ev[h.event] || 0) + 1; });
     const card = (name, set, label) => `<div class="card"><h2>${name} <span class="tag ${set.size ? '' : 'no'}">${set.size ? 'On this page' : 'Not found'}</span></h2>${kv({ [label]: list(set) })}</div>`;
     return `<h1>Summary</h1><div class="two"><div class="card"><h2>Google Analytics <span class="tag ${g.length ? '' : 'no'}">${g.length ? 'Sending hits' : ids.ga.size ? 'On this page, no hits yet' : 'Not found yet'}</span></h2>${kv({ ...byId(g, ids.ga, 'Measurement ID', 'Properties'), ...(last ? { Consent: last.visit.Consent || 'Not stated in the hit', 'Debug mode': last.visit['Debug mode'] || last.details.debug_mode ? 'On, hits are marked for DebugView' : 'Off', 'Session ID': last.visit['Session ID'] || 'None' } : {}) })}</div>
     <div class="card"><h2>Adobe Analytics <span class="tag ${a.length ? '' : 'no'}">${a.length ? 'Sending hits' : 'No hits yet'}</span></h2>${kv({ ...byId(a, ids.aa, a.length && a.every(h => h.sdk) ? 'Datastream' : 'Report suite', 'Report suites and datastreams'), ...(lastA ? { 'Sent with': [...new Set(a.map(h => h.sdk ? 'Web SDK' : 'AppMeasurement'))].join(', '), 'Experience Cloud ID': lastA.visit['Experience Cloud ID'] || 'Not in the hit' } : {}) })}</div></div>
     <div class="three">${card('Google Tag Manager', ids.gtm, 'Container ID')}${card('Google Ads', ids.ads, 'Conversion ID')}${card('Adobe Tags', ids.dtm, 'Property')}</div>
+    <div class="card"><h2>Other tools <button class="btn" data-do="tools">Add a tool</button></h2>${others.length ? kv(Object.fromEntries(others)) : '<div class="tally mut">None seen. TagWeft knows ' + esc(BUILT_IN.slice(0, -1).join(', ') + ' and ' + BUILT_IN.at(-1)) + '. You can add any other tool.</div>'}</div>
     ${hits.length ? `<div class="two"><div class="card"><h2>Events on this visit</h2>${kv(ev)}</div><div class="card"><h2>Checks <span class="tag ${wrong.length ? 'bad' : ''}">${wrong.length ? wrong.length + ' to look at' : 'Nothing found'}</span></h2><div class="kv" style="grid-template-columns:1fr">${wrong.slice(0, 8).map(f => `<div>${esc(f.title)}</div>`).join('') || '<div>No problems in the hits so far.</div>'}${wrong.length > 8 ? `<span>and ${wrong.length - 8} more</span>` : ''}</div></div></div>` : none()}`;
   },
   network() {
-    const names = [...new Set(hits.map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
+    const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
     const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length ? '' : 'disabled'}>Clear</button><button class="btn" data-do="save" aria-haspopup="true">Download ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
-    const both = new Set(hits.map(h => h.tool)).size > 1, many = Object.keys(perId(hits)).length > 1;
+    const both = new Set(vis.map(h => h.tool)).size > 1, many = Object.keys(perId(vis)).length > 1;
     if (!hits.length) return bar + none();
     if (!vis.length) return bar + tools(both) + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events, or choose another property.</p></div>';
     let g0 = '';
     const sites = new Set(vis.map(y => { try { return new URL(y.page['Page address']).host; } catch { return ''; } })).size > 1;
     const rows = [['Event', 'Event name', vis.map(y => y.event)], ...table(vis)].filter(([, k, v]) => !q || k.toLowerCase().includes(q) || v.some(y => String(y ?? '').toLowerCase().includes(q)));
-    const cls = h => (h.n === st.sel ? 'sel ' : '') + (h.first ? 'nv ' : '');
+    const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
       return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–') : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
-    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${(y.at / 1000).toFixed(1)} s</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || 'no ID')}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${(y.at / 1000).toFixed(1)} s</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
   },
   layer() {
     const q = st.lq.trim().toLowerCase();
@@ -199,12 +224,12 @@ const VIEW = {
       return `<div class="dl"><div class="dlh"><button class="dlt" data-dl="${x.id}" aria-expanded="${!!open}"><i>${open ? '▾' : '▸'}</i><b>${esc(x.title)}</b> <span class="mut">${esc(x.src)}, ${all.length} ${all.length === 1 ? 'value' : 'values'}</span></button><button class="cph" data-dlc="${x.id}" title="Copy as JSON" aria-label="Copy as JSON">${COPY}</button></div>${open ? kv(Object.fromEntries((q && hit.length ? hit : all).slice(0, 300))) : ''}</div>`;
     };
     // Newest first: what came after the last hit, then what came before each hit
-    const out = []; let end = Infinity;
-    for (const h of [null, ...[...hits].reverse()]) {
-      const from = h ? h.t : hits.at(-1)?.t ?? -1;
-      if (!h) { const l = layer.filter(x => x.t >= from).reverse().map(item).join(''); if (l) out.push(`<div class="card"><h2>${hits.length ? 'Since the last hit' : 'So far, before any hit'}</h2>${l}</div>`); end = from; continue; }
-      if (h.t < end || h === hits.at(-1)) {
-        const same = hits.filter(y => y.t === h.t), before = hits.filter(y => y.t < h.t).at(-1)?.t ?? -Infinity, l = layer.filter(x => x.t < h.t && x.t >= before).reverse().map(item).join('');
+    const main = onlyAds() ? hits : hits.filter(h => !h.ad), out = []; let end = Infinity;
+    for (const h of [null, ...[...main].reverse()]) {
+      const from = h ? h.t : main.at(-1)?.t ?? -1;
+      if (!h) { const l = layer.filter(x => x.t >= from).reverse().map(item).join(''); if (l) out.push(`<div class="card"><h2>${main.length ? 'Since the last hit' : 'So far, before any hit'}</h2>${l}</div>`); end = from; continue; }
+      if (h.t < end || h === main.at(-1)) {
+        const same = main.filter(y => y.t === h.t), before = main.filter(y => y.t < h.t).at(-1)?.t ?? -Infinity, l = layer.filter(x => x.t < h.t && x.t >= before).reverse().map(item).join('');
         if (l) out.push(`<div class="card" id="before-${h.n}"><h2><span>Before ${same.map(y => `<button class="lnk" data-n="${y.n}">hit ${y.n}, ${esc(y.event)}</button>`).join(' and ')}</span></h2>${l}</div>`);
         end = h.t;
       }
@@ -229,8 +254,8 @@ const VIEW = {
     return `<h1>Checks</h1><div class="card"><h2>${wrong.length ? `${wrong.length} ${wrong.length === 1 ? 'thing' : 'things'} to look at in ${hits.length} hits` : `Nothing wrong found in ${hits.length} hits`}</h2>${wrong.map(f => `<div class="fl">${lvl(f)}<div><b>${esc(f.title)}</b><p>${esc(f.why)}</p></div><span class="row"><button class="btn" data-n="${f.n}">Open hit ${f.n}</button><button class="btn" data-report="${f.n}">Report</button></span></div>`).join('')}</div>`;
   }
 };
-const idPick = () => { const c = perId(hits.filter(h => st.tool === 'All' || h.tool === st.tool)), k = Object.keys(c); return k.length > 1 ? `<select id="prop" aria-label="Property"><option value="">All properties (${k.length})</option>${k.map(x => `<option ${x === st.prop ? 'selected' : ''} value="${esc(x)}">${esc(x)} (${c[x]})</option>`).join('')}</select>` : ''; };
-const tools = both => `<div class="hint">${both ? `<div class="seg">${['All', 'Google', 'Adobe'].map(t => `<button data-tool="${t}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any name or value to copy it. Click a hit's name to open it.</span></div>`;
+const idPick = () => { const c = perId(hits.filter(inTool)), k = Object.keys(c); return k.length > 1 ? `<select id="prop" aria-label="Property"><option value="">All properties (${k.length})</option>${k.map(x => `<option ${x === st.prop ? 'selected' : ''} value="${esc(x)}">${esc(x)} (${c[x]})</option>`).join('')}</select>` : ''; };
+const tools = () => { const l = [...new Set(hits.filter(h => !h.ad).map(h => h.tool))].sort((a, b) => (b === 'Google') - (a === 'Google') || (b === 'Adobe') - (a === 'Adobe') || a.localeCompare(b)), ads = hits.filter(h => h.ad).length, k = ['All', ...(l.length > 1 ? l : []), ...(ads && l.length ? ['Ads'] : [])]; return `<div class="hint">${k.length > 1 ? `<div class="seg">${k.map(t => `<button data-tool="${esc(t)}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t === 'All' && ads ? 'Analytics' : t === 'Ads' ? `Ads (${ads})` : esc(t)}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any name or value to copy it. Click a hit's name to open it.</span></div>`; };
 let toastEnd;
 async function copy(textToCopy, said) {
   try { await navigator.clipboard.writeText(textToCopy); } catch { said = 'Chrome did not allow copying'; }
@@ -257,7 +282,9 @@ function draw() {
   $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `${st.lock ? 'Locked to' : 'Following'} ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('lock', `<svg class="pad" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="${st.lock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}"/></svg>Lock to tab`, st.lock, st.lock ? 'Stays on this tab. Switch off to follow the tab you are looking at' : 'Follows the tab you are looking at. Switch on to stay on this one')}${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Google only: mark hits from this tab so they show in DebugView')}`;
   const b = (v, l, c = '') => `<button data-v="${v}" class="${st.view === v ? 'on' : ''}">${l}${c}</button>`;
   $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('layer', 'Data layer', layer.length ? `<b>${layer.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}${b('plan', 'Tag plan', verdict?.events.some(e => e.wrong.length) ? `<b class="r">${verdict.events.filter(e => e.wrong.length).length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
-  $('main').innerHTML = (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + VIEW[st.view]();
+  let view;
+  try { view = VIEW[st.view](); } catch (e) { view = `<div class="empty"><b>This page could not be shown</b><p>${esc(e.message)}</p><p>Send a picture of this to the maker of TagWeft. Clear on the Network page often helps.</p></div>`; }
+  $('main').innerHTML = (ready ? `<div class="note upd"><span>TagWeft ${esc(ready)} is ready. The window closes and opens again on this tab${hits.length ? ', and the list starts empty' : ''}.</span><button class="btn" data-do="update">Update now</button></div>` : '') + (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + view;
   const g2 = $('.grid'), s2 = $('.side');
   if (s2) { s2.dataset.n = st.sel; if (was === String(st.sel)) { s2.scrollTop = pos[2] || 0; s2.querySelector('details').open = !!raw; } }
   if (g2 && g) { g2.scrollLeft = end && st.sel == null ? 1e7 : pos[0]; g2.scrollTop = pos[1]; } else if (g2 && st.sel == null) g2.scrollLeft = 1e7;
@@ -267,7 +294,7 @@ function draw() {
 }
 function show(n) {
   st.sel = n || null; st.view = 'network';
-  if (n) { const h = hits.find(y => y.n === n); st.hide.delete(h?.event); if (st.tool !== h?.tool) st.tool = 'All'; if (!h?.ids.includes(st.prop)) st.prop = ''; }
+  if (n) { const h = hits.find(y => y.n === n); st.hide.delete(h?.event); if (h && !inTool(h)) st.tool = h.ad ? 'Ads' : 'All'; if (!h?.ids.includes(st.prop)) st.prop = ''; }
   draw();
   const th = $(`th[data-n="${n}"]`), g = $('.grid');
   if (th && g && (th.offsetLeft - g.scrollLeft < 172 || th.offsetLeft + th.offsetWidth > g.scrollLeft + g.clientWidth)) g.scrollLeft = th.offsetLeft - 180;
@@ -294,6 +321,22 @@ async function openReport(n) {
   $('#report').showModal();
   $('#rtext').setSelectionRange(0, 0); $('#rtext').scrollTop = 0;
 }
+// Tools a person adds: a name and part of the address their hits go to
+function listOwn(note = '') {
+  $('#olist').innerHTML = own.map((t, i) => `<div class="fl"><b>${esc(t.name)}</b><span class="mut">${esc(t.match)}</span><button class="btn" data-drop="${i}">Remove</button></div>`).join('') || '<div class="tally mut">None added yet.</div>';
+  $('#onote').textContent = note;
+}
+const keepOwn = () => chrome.storage.local.set({ own });
+$('#oform').onsubmit = e => {
+  e.preventDefault();
+  const name = $('#oname').value.trim().slice(0, 40), match = $('#omatch').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\*/g, '');
+  if (!name || !match) return listOwn('Fill in both boxes.');
+  if (match.length < 5 || !/[./]/.test(match)) return listOwn('The address is too short. Use something like api.tool.com/track.');
+  if (['google', 'adobe', 'all', 'ads', ...BUILT_IN.map(x => x.toLowerCase())].includes(name.toLowerCase()) || own.some(t => t.name.toLowerCase() === name.toLowerCase())) return listOwn('That name is already in use.');
+  own.push({ name, match }); keepOwn(); $('#oform').reset(); listOwn(`${name} is added. Reload the website to see its hits.`);
+};
+$('#olist').onclick = e => { const b = e.target.closest('[data-drop]'); if (b) { own.splice(+b.dataset.drop, 1); keepOwn(); listOwn(); } };
+$('#oclose').onclick = () => $('#own').close();
 const said = t => { $('#rsaid').textContent = t; };
 $('#rcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#rtext').value); said('Text copied. Paste it in the ticket.'); } catch { said('Chrome did not allow copying.'); } };
 $('#rcopypic').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot })]); said('Picture copied. Paste it under the text.'); } catch { said('Chrome did not allow copying the picture.'); } };
@@ -339,6 +382,8 @@ document.addEventListener('click', e => {
   else if (d === 'excel') { st.pop = ''; draw(); excel(); }
   else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown())], { type: 'text/csv' }), 'csv'); }
   else if (d === 'load') $('#file').click();
+  else if (d === 'update') update();
+  else if (d === 'tools') { listOwn(); $('#own').showModal(); }
   else if (d === 'example') save(example(), 'xlsx', 'example tag plan');
   else if (d === 'from') save(planFrom(hits), 'xlsx', 'tag plan');
   else if (d === 'result') save(results(verdict), 'xlsx', 'tag plan result');
@@ -349,7 +394,7 @@ document.addEventListener('click', e => {
   else if (n) show(+n.dataset.n);
 });
 document.addEventListener('keydown', e => {
-  if ($('#report').open) return;
+  if ($('#report').open || $('#own').open) return;
   if (e.key === 'Enter' && e.target.matches('th[data-n]')) show(+e.target.dataset.n);
   if (e.key === 'Escape') { if (st.pop) st.pop = ''; else st.sel = null; draw(); }
 });
@@ -364,9 +409,24 @@ document.addEventListener('change', e => {
   draw();
 });
 
+/* ---------- Updating ---------- */
+// After git pull the new files are already on disk. Chrome only needs to be told to load them.
+let ready = '', seenOnDisk = '';
+const update = () => chrome.storage.local.set({ reopen: { tab, view: st.view } }).then(() => chrome.runtime.reload());
+setInterval(async () => {
+  try {
+    const v = (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version;
+    // Seen twice, so that a download that is still running is left to finish
+    if (v !== APP.version && v === seenOnDisk && !ready) { ready = v; if (!hits.length && !layer.length) return update(); later(); }
+    seenOnDisk = v;
+  } catch { /* being replaced right now */ }
+}, 4000);
+
 /* ---------- Start ---------- */
 chrome.storage.session.onChanged.addListener(c => { if (c.tab?.newValue != null) connect(c.tab.newValue); });
-const saved = await chrome.storage.local.get(['keep', 'lock', 'plan']);
+const saved = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen']);
+if (saved.reopen) { if (saved.reopen.view in VIEW) st.view = saved.reopen.view; chrome.storage.local.remove('reopen'); }
+if (Array.isArray(saved.own)) own = saved.own;
 if (saved.plan) try { plan = readPlan(saved.plan.rows); planName = saved.plan.name; } catch { /* an unusable plan is left out */ }
 if (saved.keep === false) st.keep = false;
 if (saved.lock === false) st.lock = false;

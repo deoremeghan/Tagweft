@@ -24,7 +24,7 @@ export function readPlan(rows) {
     // An empty event means "the same as the row above", as people write it in Excel
     if (!e.event) { if (!last.event || !g('detail')) return; e = { ...last }; }
     last = e;
-    const tool = /adobe|omniture/i.test(e.tool) ? 'Adobe' : /google|ga4?/i.test(e.tool) ? 'Google' : '';
+    const tool = /google ?ads|adwords/i.test(e.tool) ? 'Google Ads' : /adobe|omniture/i.test(e.tool) ? 'Adobe' : /^(google.*|ga4?)$/i.test(e.tool) ? 'Google' : /facebook/i.test(e.tool) ? 'Meta' : e.tool;
     const key = [tool, e.event, e.page, e.property].join('|');
     if (!events.has(key)) events.set(key, { ...e, tool, rows: [] });
     if (g('detail')) events.get(key).rows.push({ name: g('detail'), rule: g('expected'), must: !/^(no|n|false|0|optional|x?\s*optional.*)$/i.test(g('must')), note: g('note'), line: at + i + 2 });
@@ -55,7 +55,7 @@ const where = (h, page) => { const a = h.page['Page address'] || ''; let p = a; 
 
 export function judge(plan, hits) {
   const read = hits.filter(h => !h.unread), vals = new Map(), known = new Set();
-  const named = (h, e) => (!e.tool || e.tool === h.tool) && (h.event === e.event || (e.event.includes('*') && like(h.event, e.event)));
+  const named = (h, e) => (!e.tool || e.tool.toLowerCase() === h.tool.toLowerCase()) && (h.event === e.event || (e.event.includes('*') && like(h.event, e.event)));
   const events = plan.map(e => {
     const mine = read.filter(h => { if (!named(h, e)) return false; known.add(h); return (!e.page || where(h, e.page)) && (!e.property || h.ids.includes(e.property)); }), wrong = [];
     for (const r of e.rows) {
@@ -70,15 +70,17 @@ export function judge(plan, hits) {
     return { ...e, seen: mine.map(h => h.n), wrong };
   });
   const extra = new Map();
-  for (const h of read) if (!known.has(h)) { const k = h.tool + '|' + h.event; if (!extra.has(k)) extra.set(k, { tool: h.tool, event: h.event, ns: [] }); extra.get(k).ns.push(h.n); }
+  const planned = new Set(plan.map(e => e.tool.toLowerCase())), any = planned.has('');
+  // A tool the plan never mentions is not a surprise, only its own events are
+  for (const h of read) if (!known.has(h) && (any ? !h.ad || planned.has(h.tool.toLowerCase()) : planned.has(h.tool.toLowerCase()))) { const k = h.tool + '|' + h.event; if (!extra.has(k)) extra.set(k, { tool: h.tool, event: h.event, ns: [] }); extra.get(k).ns.push(h.n); }
   // "addToCart" came where "add_to_cart" was planned
-  for (const e of events) if (!e.seen.length) e.near = [...extra.values()].find(x => (!e.tool || x.tool === e.tool) && squash(x.event) === squash(e.event))?.event;
+  for (const e of events) if (!e.seen.length) e.near = [...extra.values()].find(x => (!e.tool || x.tool.toLowerCase() === e.tool.toLowerCase()) && squash(x.event) === squash(e.event))?.event;
   return { events, extra: [...extra.values()] };
 }
 export const saysWrong = w => w.kind === 'missing' ? `${w.row.name} is missing` : `${w.row.name} is “${w.got.length > 60 ? w.got.slice(0, 60) + '…' : w.got}”, expected ${inWords(w.row.rule)}`;
 
 const TOP = ['Tool', 'Page', 'Event', 'Detail', 'Expected', 'Must', 'Note'];
-const HELP = [['Column', 'What to write'], ['Tool', 'Google or Adobe. Empty means either.'], ['Page', 'Only check on these pages: part of the address, such as /product. Empty means every page. / means the home page only.'], ['Event', 'The name as TagWeft shows it, such as add_to_cart, Page view, or Link: Add to bag. A * stands for anything: Link: *'], ['Detail', 'The name of the detail, such as value, item_id, eVar5, prop3 or events. Leave Event empty to add another detail to the event above. Leave Detail empty to only check that the event is sent.'], ['Expected', 'Empty: any value.  number: any number.  >0: more than 0.  INR: exactly this.  home | list | product: one of these.  /shop/*: starts with this.  *event12*: has this in it.'], ['Must', 'yes: must be there (also when empty).  no: may be left out, but is checked when it is there.'], ['Note', 'For yourself. It is shown beside a problem.'], ['Property', 'You can add this column to check only one property or report suite.']];
+const HELP = [['Column', 'What to write'], ['Tool', 'Google, Adobe, Amplitude, Meta or any other name TagWeft shows. Empty means any of them.'], ['Page', 'Only check on these pages: part of the address, such as /product. Empty means every page. / means the home page only.'], ['Event', 'The name as TagWeft shows it, such as add_to_cart, Page view, or Link: Add to bag. A * stands for anything: Link: *'], ['Detail', 'The name of the detail, such as value, item_id, eVar5, prop3 or events. Leave Event empty to add another detail to the event above. Leave Detail empty to only check that the event is sent.'], ['Expected', 'Empty: any value.  number: any number.  >0: more than 0.  INR: exactly this.  home | list | product: one of these.  /shop/*: starts with this.  *event12*: has this in it.'], ['Must', 'yes: must be there (also when empty).  no: may be left out, but is checked when it is there.'], ['Note', 'For yourself. It is shown beside a problem.'], ['Property', 'You can add this column to check only one property or report suite.']];
 const file = rows => workbook([{ name: 'Tag plan', rows: [TOP, ...rows], widths: [10, 16, 26, 26, 34, 8, 44] }, { name: 'How to fill it', rows: HELP, widths: [14, 120] }]);
 export const example = () => file([
   ['Google', '', 'page_view', 'page_type', 'home | list | product | checkout | thanks', 'yes', 'Every page'],

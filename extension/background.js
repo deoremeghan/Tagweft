@@ -9,6 +9,16 @@ async function open(tabId) {
   await chrome.storage.session.set({ win: w.id });
 }
 self.openFor = open;
+// The arrow in chrome://extensions closes the window too. Noted here, so it can be opened again afterwards.
+const note = () => chrome.storage.session.get(['win', 'tab']).then(({ win, tab }) => chrome.storage.local.set({ wasOpen: win ? tab : null }));
+chrome.storage.session.onChanged.addListener(note);
+chrome.runtime.onStartup.addListener(() => chrome.storage.local.remove(['wasOpen', 'reopen']));
+chrome.runtime.onInstalled.addListener(async () => {
+  const { wasOpen, reopen } = await chrome.storage.local.get(['wasOpen', 'reopen']), id = reopen?.tab ?? wasOpen;
+  if (id == null) return;
+  try { await chrome.tabs.get(id); } catch { return chrome.storage.local.remove(['wasOpen', 'reopen']); }
+  await open(id);
+});
 chrome.action.onClicked.addListener(t => open(t.id));
 // Closing the window always switches debug mode off.
 chrome.windows.onRemoved.addListener(async id => {

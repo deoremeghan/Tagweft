@@ -66,7 +66,7 @@ function lookUp(v, all, prefix, deep = 0) {
     if (all.has(n)) return lookUp(all.get(n), all, prefix, deep + 1);
     const long = n.replace(/^eVar(?=\d)/, 'v').replace(/^prop(?=\d)/, 'c');
     if (all.has(long)) return lookUp(all.get(long), all, prefix, deep + 1);
-    const head = HEADERS[n.toLowerCase()];
+    const head = Object.hasOwn(HEADERS, n.toLowerCase()) && HEADERS[n.toLowerCase()];
     return head ? head() || '(the browser name)' : /^[A-Z][\w]*(-[A-Z][\w]*)*$/.test(n) ? `(filled in by Adobe: ${n})` : '';
   }).join('');
 }

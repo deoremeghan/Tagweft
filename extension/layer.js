@@ -41,9 +41,12 @@ export function pageLayers(known) {
 
 // What was added since last time. Tag Manager drops the oldest ones from a long list, so the two may overlap anywhere.
 export function added(before, now) {
+  // Tag Manager writes notes into entries it has handled: those are the same entries, not new ones
+  const eq = (x, y) => x === y || (x.endsWith('}') && x.length > 2 && !!y?.startsWith(x.slice(0, -1) + ','));
+  if (now.length >= before.length) { const same = before.filter((x, i) => eq(x, now[i])).length; if (same >= before.length - 3 && same * 2 > before.length) return now.slice(before.length); }
   for (let s = 0; s <= before.length; s++) {
     const n = before.length - s;
-    if (n <= now.length && before.slice(s).every((x, i) => x === now[i])) return now.slice(n);
+    if (n <= now.length && before.slice(s).every((x, i) => eq(x, now[i]))) return now.slice(n);
   }
   return now;
 }
@@ -59,4 +62,11 @@ export function titleOf(v) {
   if (Array.isArray(v)) return v.filter(x => typeof x === 'string').slice(0, 3).join(' ') || 'list';
   if (v && typeof v === 'object') { if (v.event) return typeof v.event === 'string' ? v.event : 'event'; const k = Object.keys(v); return k.slice(0, 4).join(', ') + (k.length > 4 ? ` and ${k.length - 4} more` : '') || 'empty'; }
   return String(v);
+}
+// Only what is different, for an object that is changed in place
+export function changes(before, now) {
+  const a = flatten(JSON.parse(before)), b = flatten(JSON.parse(now)), out = {};
+  for (const [k, v] of Object.entries(b)) if (a[k] !== v) out[k] = v;
+  for (const k of Object.keys(a)) if (!(k in b)) out[k] = '(removed)';
+  return out;
 }

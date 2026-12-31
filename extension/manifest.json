@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "TagWeft: Google and Adobe Analytics debugger",
+  "name": "TagWeft: analytics tag debugger",
   "short_name": "TagWeft",
-  "version": "1.4.0",
-  "description": "See, compare and copy the Google and Adobe Analytics hits a website sends, and check them against your tag plan. Everything stays in your browser.",
+  "version": "1.5.0",
+  "description": "See, compare and copy the hits a website sends to Google, Adobe, Amplitude and other tools, and check them against your plan. Everything stays in your browser.",
   "author": "Meghan",
   "homepage_url": "https://github.com/deoremeghan",
   "minimum_chrome_version": "116",

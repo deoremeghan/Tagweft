@@ -1,0 +1,23 @@
+// Quick tests of the other tools: node vendors.mjs
+import assert from 'assert';import{parseHit,isHit,check}from'../extension/hits.js';
+const J=JSON.stringify,one=(u,b='',own=[])=>{const t=isHit(u,own),r=parseHit(u,b,false,own);assert(t,u);assert.equal(r[0].tool,t);return r};
+let r=one('https://api2.amplitude.com/2/httpapi',J({api_key:'k1',events:[{event_type:'[Amplitude] Page Viewed',device_id:'d',session_id:5,event_properties:{'[Amplitude] Page URL':'https://x.co/a',plan:'pro'},user_properties:{$set:{city:'Pune'}}},{event_type:'Buy',user_id:'u',event_properties:{tags:['a','b'],products:[{sku:'S1',price:5}]}}]}));
+assert.equal(r.length,2);assert.equal(r[0].page['Page address'],'https://x.co/a');assert.deepEqual(r[0].details,{plan:'pro'});assert.equal(r[0].user['$set.city'],'Pune');assert.equal(r[1].details.tags,'a, b');assert.equal(r[1].items[0].sku,'S1');assert.equal(r[1].id,'k1');
+assert.equal(one('https://proxy.shop.com/x/2/httpapi',J({api_key:'k',events:[{event_type:'e'}]}))[0].event,'e');
+assert.equal(one('https://api.amplitude.com/',new URLSearchParams({client:'old',e:J([{event_type:'legacy'}])}).toString())[0].id,'old');
+assert.equal(isHit('https://api-sr.amplitude.com/sessions/v2/track'),'');
+r=one('https://api.segment.io/v1/t',J({writeKey:'w',type:'track',event:'Order Completed',properties:{revenue:5,products:[{product_id:'1'}]},context:{page:{url:'https://x.co/b'}},anonymousId:'a'}));assert.equal(r[0].event,'Order Completed');assert.equal(r[0].details.revenue,'5');assert.equal(r[0].page['Page address'],'https://x.co/b');
+assert.equal(one('https://api.segment.io/v1/p',J({writeKey:'w',name:'Home',properties:{}}))[0].event,'Page: Home');
+r=one('https://api-js.mixpanel.com/track/?verbose=1','data='+encodeURIComponent(J([{event:'Play',properties:{token:'t',distinct_id:'d',$current_url:'https://x.co',song:'é'}}])));assert.equal(r[0].event,'Play');assert.equal(r[0].details.song,'é');assert.equal(r[0].id,'t');
+assert.equal(one('https://api.mixpanel.com/track?data='+Buffer.from(J({event:'b64',properties:{token:'t'}})).toString('base64'))[0].event,'b64');
+r=one('https://www.facebook.com/tr/?id=9&ev=Purchase&dl=https%3A%2F%2Fx.co&cd%5Bvalue%5D=5&cd%5Bcontents%5D='+encodeURIComponent(J([{id:'S',quantity:1}])));assert.equal(r[0].details.value,'5');assert.equal(r[0].items[0].id,'S');assert(r[0].ad);assert.deepEqual(check([{...r[0],n:1,at:0}]).map(x=>x.title),['Meta Purchase has no currency']);
+r=one('https://analytics.tiktok.com/api/v2/pixel',J({event:'ViewContent',event_id:'e',properties:{value:3,contents:[{content_id:'c'}]},context:{pixel:{code:'C1'},page:{url:'https://x.co'}}}));assert.equal(r[0].id,'C1');assert.equal(r[0].items[0].content_id,'c');
+r=one('https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/?label=abc&value=5&currency_code=INR&url=https%3A%2F%2Fx.co&data=event%3Dpurchase%3Bid%3D7');assert.equal(r[0].id,'AW-123');assert.equal(r[0].event,'Conversion');assert.equal(r[0].details.id,'7');
+r=one('https://bat.bing.com/action/0?ti=55&evt=custom&ea=add&gv=5&gc=INR&p=https%3A%2F%2Fx.co');assert.equal(r[0].event,'add');assert.equal(r[0].details.value,'5');
+r=one('https://ct.pinterest.com/v3/?tid=2&event=checkout&ed='+encodeURIComponent(J({value:5}))+'&ad='+encodeURIComponent(J({loc:'https://x.co'})));assert.equal(r[0].details.value,'5');
+r=one('https://px.ads.linkedin.com/collect/?pid=3&conversionId=4&url=https%3A%2F%2Fx.co');assert.equal(r[0].event,'Conversion');
+const own=[{name:'Monetate',match:'se.monetate.net/b'}];r=one('https://se.monetate.net/b?x=1',J({events:[{eventType:'monetate:decision',id:4},{eventType:'two'}],channel:'a'}),own);assert.deepEqual(r.map(h=>h.event),['monetate:decision','two']);assert.equal(r[0].details.channel,'a');
+for(const b of ['','{','[1,2]','null','\u0000'])assert(one('https://se.monetate.net/b',b,own).length);
+for(const u of ['https://api2.amplitude.com/2/httpapi','https://api.segment.io/v1/b','https://api.mixpanel.com/track','https://analytics.tiktok.com/api/v2/pixel'])for(const b of ['','{}','[]','null','xx'])assert(Array.isArray(parseHit(u,b)));
+assert.equal(isHit('https://www.facebook.com/plugins/x'),'');assert.equal(isHit('https://x.co/a.js'),'');
+console.log('PASS other tools');
