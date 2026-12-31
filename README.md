@@ -2,7 +2,17 @@
 
 **Version 1.0.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
-A Chrome extension that shows the Google Analytics 4 hits a website sends. It opens in its own window, with one column per hit so you can compare them, and points out what looks wrong.
+## What it is
+
+A free Chrome extension for checking Google Analytics 4 on a website. Each time a page tells Google Analytics that something happened (a page was seen, a product went into the bag, an order was placed), it sends a small message called a hit. This tool shows you those hits as they leave your browser, in plain names, and points out what looks wrong.
+
+It opens in its own window beside the website, with one column per hit, so you can compare them side by side.
+
+## Who it is for
+
+- **Analysts** checking that events carry the right details
+- **Testers** checking tags before a website or campaign goes live
+- **Shop owners** checking that orders and sales are reported correctly
 
 ![Network page](pictures/working-network.png)
 
@@ -33,6 +43,10 @@ It asks for access to all websites because it works on any site. It reads hits o
 - It keeps the last 500 hits.
 - Old Google Analytics (UA- IDs) is not supported.
 
+## Status
+
+Version 1.0.0 is the first version. It passes its tests on a practice shop, with a stand-in for Google. It has not been widely tried on real websites yet. If something looks wrong, please open an issue with the website's address and what you expected to see, and leave out personal data.
+
 ## Tests
 
 `test/e2e.mjs` runs the extension in Chromium against a practice shop and a stand-in for Google. It needs Playwright.
@@ -43,4 +57,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/k.pem -out tls/c.pem -days
 node e2e.mjs
 ```
 
-Not affiliated with Google or Adobe.
+## Licence
+
+[MIT](LICENSE). You can use, change and share it freely, as long as you keep the copyright and licence text. It comes without any warranty.
+
+Not affiliated with, or endorsed by, Google. Google Analytics is a trademark of Google LLC.
