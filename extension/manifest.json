@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "TagWeft: Google Analytics debugger",
+  "name": "TagWeft: Google and Adobe Analytics debugger",
   "short_name": "TagWeft",
-  "version": "1.1.0",
-  "description": "See, compare and check the Google Analytics 4 hits a website sends. Everything stays in your browser.",
+  "version": "1.2.0",
+  "description": "See, compare, copy and check the Google and Adobe Analytics hits a website sends. Everything stays in your browser.",
   "author": "Meghan",
   "homepage_url": "https://github.com/deoremeghan",
   "minimum_chrome_version": "116",
   "permissions": ["webRequest", "webNavigation", "declarativeNetRequestWithHostAccess", "scripting", "storage"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
   "action": { "default_title": "Open TagWeft for this tab", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
