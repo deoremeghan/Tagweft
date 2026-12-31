@@ -1,6 +1,6 @@
 # TagWeft: Google and Adobe Analytics debugger
 
-**Version 1.2.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.3.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -33,13 +33,31 @@ To update: replace the folder, then press the reload arrow on `chrome://extensio
 - **Download:** Excel, CSV (one row per hit) or a picture of the window. The picture can also be copied.
 - **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Hits to several report suites are counted for each.
 - **Checks:** missing order numbers, values or products, hits sent twice, email addresses being sent, blocked hits, names and values that are too long.
+- **Tag plan:** load an Excel or CSV file of the events and details a website should send. It shows what is right, wrong, not seen yet, or not in the plan, and the result can be downloaded. It can also make a first plan from the hits it has seen.
 - **Lock to tab:** on, it stays on one tab while you look at others. Off, it follows the tab you are looking at.
 - **Keep hits:** keeps the list when the page or tab changes.
 - **Debug mode:** marks this tab's Google hits for DebugView. Off at the start. Closing the window or moving to another tab switches it off. Marked hits can be left out of reports if the property filters developer traffic.
 
+## The tag plan file
+
+One row for each event and detail. **Tag plan → Download example** gives a ready file with a page of help.
+
+![Tag plan page](pictures/tag-plan.png)
+
+| Column | What to write |
+|---|---|
+| Tool | `Google` or `Adobe`. Empty: either |
+| Page | Only on these pages, such as `/product`. Empty: every page |
+| Event | `add_to_cart`, `Page view`, `Link: Add to bag`. `*` stands for anything |
+| Detail | `value`, `item_id`, `eVar5`, `prop3`, `events`. Leave Event empty for another detail of the event above |
+| Expected | Empty: any value. `number`. `>0`. `INR`: exactly this. `home \| list`: one of these. `/shop/*`: starts with this |
+| Must | `yes` or empty: must be there. `no`: may be left out, but is checked when it is there |
+| Note | For yourself, shown beside a problem |
+| Property | Optional: check only one property or report suite |
+
 ## Privacy
 
-It asks for access to all websites because it works on any site. It reads hits only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere.
+It asks for access to all websites because it works on any site. It reads hits only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan is kept in your browser until you remove it.
 
 ## Limits
 
@@ -60,6 +78,7 @@ This is an early version. It passes its tests on a practice shop, with stand-ins
 ```
 cd test && mkdir -p tls
 openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/k.pem -out tls/c.pem -days 30 -subj /CN=test
+node plan.mjs
 node e2e.mjs
 ```
 
