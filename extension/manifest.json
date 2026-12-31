@@ -4,6 +4,8 @@
   "short_name": "Hitlens",
   "version": "1.0.0",
   "description": "See, compare and check the Google Analytics 4 hits a website sends. Everything stays in your browser.",
+  "author": "Meghan",
+  "homepage_url": "https://github.com/deoremeghan/Hitlens",
   "minimum_chrome_version": "116",
   "permissions": ["webRequest", "webNavigation", "declarativeNetRequestWithHostAccess", "scripting", "storage"],
   "host_permissions": ["http://*/*", "https://*/*"],

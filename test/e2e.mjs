@@ -24,7 +24,8 @@ await p.setViewportSize({width:1120,height:720});await wait(700);
 const step=async(n,f)=>{try{await f();console.log('PASS',n)}catch(e){console.log('FAIL',n,'\n   ',e.message.slice(0,500));process.exitCode=1}};
 const main=()=>p.innerText('main'),shot=n=>p.screenshot({path:`/tmp/hitlens-${n}.png`});
 const nav=v=>p.click(`[data-v=${v}]`);const heads=()=>p.$$eval('thead th[data-n]',x=>x.map(y=>y.firstChild.textContent));
-await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No Google Analytics hits yet/.test(t));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
+let shownBy=false;
+await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No Google Analytics hits yet/.test(t));shownBy=/Hitlens 1\.0\.0\s+Created by Meghan/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
 await step('Reload button brings the first hit',async()=>{await p.click('[data-do=reload]');await wait(1200);await nav('network');assert.deepEqual(await heads(),['page_view'])});
 await step('another tab is not mixed in',async()=>{await other.reload();await wait(500);assert.equal((await heads()).length,1)});
 await step('beacon with three events together',async()=>{await site.evaluate(()=>beacon([{en:'view_item',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue ~~ Saree~pr6500~qt1~k0weave~v0Maheshwari'},{en:'scroll','epn.percent_scrolled':'90'},{en:'add_to_cart',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue~pr6500'}]));await wait(500);assert.deepEqual(await heads(),['page_view','view_item','scroll','add_to_cart']);const t=await main();assert(/weave/.test(t)&&/Maheshwari/.test(t)&&/Tissue ~ Saree/.test(t))});
@@ -45,5 +46,6 @@ await step('icon on another tab moves the same window there',async()=>{const c=c
 await step('many hits stay quick',async()=>{await other.evaluate(()=>{for(let i=0;i<30;i++)beacon(Array.from({length:20},(_,k)=>({en:'e'+(k%7),'ep.i':String(i*20+k)})))});await wait(2500);assert.equal((await heads()).length,500);const t=await p.evaluate(()=>{const s=performance.now();document.querySelector('[data-v=network]').click();document.body.offsetHeight;return performance.now()-s});console.log('     redraw',Math.round(t),'ms');assert(t<500)});
 await step('closed tab is said plainly',async()=>{await other.close();await wait(300);assert(/Tab closed/.test(await p.innerText('header')))});
 await step('closing the window ends debug mode',async()=>{assert.equal(await sw.evaluate(async()=>(await chrome.declarativeNetRequest.getSessionRules()).length),1);await p.close();await wait(500);assert.equal(await sw.evaluate(async()=>(await chrome.declarativeNetRequest.getSessionRules()).length),0)});
+await step('version and creator are shown',async()=>assert(shownBy));
 await step('no errors in the window',async()=>assert.deepEqual(errs,[]));
 await ctx.close();srv.close();

@@ -1,5 +1,7 @@
 # Hitlens
 
+**Version 1.0.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+
 A Chrome extension that shows the Google Analytics 4 hits a website sends. It opens in its own window, with one column per hit so you can compare them, and points out what looks wrong.
 
 ![Network page](pictures/working-network.png)
