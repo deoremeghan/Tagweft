@@ -2,7 +2,7 @@
 export const isClassic = u => /^\/b\/ss\/[^/]+\//.test(u.pathname);
 export const isEdge = u => /\/ee[\w-]*\/(?:[\w-]+\/)?v\d+\/(?:interact|collect)$/.test(u.pathname);
 const LINK = { lnk_o: 'Link', lnk_d: 'Download', lnk_e: 'Exit link', o: 'Link', d: 'Download', e: 'Exit link', other: 'Link', download: 'Download', exit: 'Exit link' };
-const blank = tool => ({ tool, id: '', ids: [], event: '', page: {}, details: {}, vars: {}, context: {}, items: [], user: {}, visit: {}, raw: [] });
+const blank = tool => ({ tool, id: '', ids: [], event: '', page: {}, details: {}, vars: {}, context: {}, items: [], user: {}, visit: {}, sentAs: {}, raw: [] });
 
 // category;name;quantity;price;events;eVars, with a comma between products
 const products = s => String(s).split(',').filter(p => p.trim()).map(p => {
@@ -53,11 +53,31 @@ function finish(h, link) {
 
 // Technical names that say nothing about the visit; still shown under Exactly as sent
 const PLAIN = new Set('AQB AQE ndh pf t ts ce ns c j v k ct fid pid pidt oid oidt ot lt cl D vmt vmf mcorgid sdid aamb aamlh callback et lrt pccr vidn -g pev3 tnt tnta mtp cp hp p sess'.split(' '));
+// D=c3 means "copy what is in prop3". Adobe fills it in on its side, so the real value is looked up here.
+const HEADERS = { 'user-agent': () => globalThis.navigator?.userAgent, 'accept-language': () => globalThis.navigator?.languages?.join(',') };
+function lookUp(v, all, prefix, deep = 0) {
+  if (!v.startsWith(prefix) || deep > 4) return v;
+  // Pieces can be joined: D=c1+"|"+v2
+  const parts = v.slice(prefix.length).match(/"[^"]*"|'[^']*'|[^+]+/g) || [];
+  return parts.map(p => {
+    p = p.trim();
+    if (/^(["']).*\1$/.test(p)) return p.slice(1, -1);
+    const n = p.replace(/^\[|\]$/g, '');
+    if (all.has(n)) return lookUp(all.get(n), all, prefix, deep + 1);
+    const long = n.replace(/^eVar(?=\d)/, 'v').replace(/^prop(?=\d)/, 'c');
+    if (all.has(long)) return lookUp(all.get(long), all, prefix, deep + 1);
+    const head = HEADERS[n.toLowerCase()];
+    return head ? head() || '(the browser name)' : /^[A-Z][\w]*(-[A-Z][\w]*)*$/.test(n) ? `(filled in by Adobe: ${n})` : '';
+  }).join('');
+}
 export function parseClassic(u, body, sorted) {
   const h = blank('Adobe'), q = [...u.searchParams, ...new URLSearchParams(body)], path = [];
   h.id = decodeURIComponent(u.pathname.split('/')[3]);
   const more = q.find(([k]) => k === '-g')?.[1] || '';
-  for (const [k, v] of q) {
+  const all = new Map(q), prefix = all.get('D') || 'D=';
+  for (const [k, sent] of q) {
+    const v = k === 'D' ? sent : lookUp(sent, all, prefix);
+    if (v !== sent) { const t = blank(''); if (take(t, k, sent)) for (const o of [t.page, t.details, t.vars, t.visit]) for (const n of Object.keys(o)) h.sentAs[n] = sent; }
     // Context data comes nested: c.=&a.=&page=x&.a=&.c=
     // A form body reaches us in ABC order, so its nesting is gone: unknown names are taken as context data.
     if (sorted) { if (!/^\.|\.$/.test(k) && !take(h, k, k === 'g' ? v + more : v) && !PLAIN.has(k)) h.context[k] = v; }
@@ -117,7 +137,7 @@ export function checkAdobe(h, add) {
   if (bought && !h.details.purchaseID) add('bad', `${h.event}: purchase has no purchaseID`, 'Without an order number, Adobe cannot remove repeated purchases.');
   if (!h.items.length) for (const [e, name] of [['purchase', 'purchase'], ['prodView', 'product view'], ['scAdd', 'add to cart']]) if (ev.has(e)) add('bad', `${h.event}: ${name} has no products`, 'Product reports will miss this hit.');
   if (h.event === 'Page view' && !h.page['Page name'] && !h.sdk) add('warn', 'Page view has no page name', 'Adobe will show the page address instead.');
-  for (const [k, v] of Object.entries(h.vars)) if (LIMIT(k) && bytes(v) > LIMIT(k)) add('warn', `${k} is too long`, `It has ${bytes(v)} bytes. Adobe keeps the first ${LIMIT(k)}.`);
-  if (h.page['Page name'] && bytes(h.page['Page name']) > 100) add('warn', 'The page name is too long', `It has ${bytes(h.page['Page name'])} bytes. Adobe keeps the first 100.`);
+  for (const [k, v] of Object.entries(h.vars)) if (LIMIT(k) && !h.sentAs[k] && bytes(v) > LIMIT(k)) add('warn', `${k} is too long`, `It has ${bytes(v)} bytes. Adobe keeps the first ${LIMIT(k)}.`);
+  if (h.page['Page name'] && !h.sentAs['Page name'] && bytes(h.page['Page name']) > 100) add('warn', 'The page name is too long', `It has ${bytes(h.page['Page name'])} bytes. Adobe keeps the first 100.`);
   return bought && h.details.purchaseID;
 }

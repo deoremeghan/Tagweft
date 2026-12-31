@@ -1,6 +1,6 @@
 # TagWeft: Google and Adobe Analytics debugger
 
-**Version 1.3.1** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.4.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -31,8 +31,10 @@ To update: replace the folder, then press the reload arrow on `chrome://extensio
 - **Network:** every hit side by side, with search and an event filter. Switch between Google and Adobe, or pick one property or report suite. Click a hit's name to see all of it.
 - **Copy:** one click copies any name or value. The button on a hit copies the whole hit, or the request exactly as sent.
 - **Download:** Excel, CSV (one row per hit) or a picture of the window. The picture can also be copied.
-- **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Hits to several report suites are counted for each.
+- **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Copies such as `D=c3` show the real value, with the copy beside it. Hits to several report suites are counted for each.
 - **Checks:** missing order numbers, values or products, hits and page views sent twice, email addresses being sent, blocked hits, names and values that are too long.
+- **Data layer:** what the page handed over before each hit, from `dataLayer`, `adobeDataLayer`, `digitalData` and `utag_data`. It is only read, never changed.
+- **Report:** the problem, page, hit, last data layer entry and a picture, ready for a ticket. Email addresses are hidden in the text.
 - **Tag plan:** load an Excel or CSV file of the events and details a website should send. It shows what is right, wrong, not seen yet, or not in the plan, and the result can be downloaded. It can also make a first plan from the hits it has seen.
 - **Lock to tab:** on, it stays on one tab while you look at others. Off, it follows the tab you are looking at.
 - **Keep hits:** keeps the list when the page or tab changes.
@@ -57,11 +59,13 @@ One row for each event and detail. **Tag plan → Download example** gives a rea
 
 ## Privacy
 
-It asks for access to all websites because it works on any site. It reads hits only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan is kept in your browser until you remove it.
+It asks for access to all websites because it works on any site. It reads hits and the data layer only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan is kept in your browser until you remove it.
 
 ## Limits
 
 - Hits sent before the window opened, or sent from a server, can't be seen.
+- The data layer is read once a second and at every hit, so its order is close, not exact. Something added and removed in between can be missed.
+- When one Adobe copy points at another, TagWeft follows both. Check in your reports that Adobe does too.
 - Some Web SDK hits, mostly those sent while leaving a page, are listed but their contents can't be read. Chrome does not show them to extensions.
 - When an Adobe hit is sent as a web form, its context data is shown without the grouping it had.
 - It keeps the last 500 hits.
@@ -79,6 +83,7 @@ This is an early version. It passes its tests on a practice shop, with stand-ins
 cd test && mkdir -p tls
 openssl req -x509 -newkey rsa:2048 -nodes -keyout tls/k.pem -out tls/c.pem -days 30 -subj /CN=test
 node plan.mjs
+node adobe.mjs
 node e2e.mjs
 ```
 

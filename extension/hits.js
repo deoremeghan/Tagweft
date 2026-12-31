@@ -95,7 +95,7 @@ export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details],
 export function table(hits) {
   const rows = [];
   for (const [g, get] of GROUPS) {
-    const got = hits.map(get), keys = [...new Set(got.flatMap(Object.keys))];
+    const got = hits.map(get), keys = [...new Set([...got.flatMap(Object.keys), ...(g === 'eVars and props' ? hits.flatMap(h => Object.keys(h.sentAs || {}).filter(k => /^(eVar|prop|list|hier)\d/.test(k))) : [])])];
     if (g === 'Products') keys.sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0));
     if (g === 'eVars and props') keys.sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
     for (const k of keys) rows.push([g, k, got.map(o => o[k])]);
@@ -110,4 +110,17 @@ export function asCsv(hits) {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const cols = table(hits).filter(([, k]) => k !== 'Tool');
   return '\ufeff' + [['Hit', 'Tool', 'Event', 'Seconds since first hit', ...cols.map(c => c[1])], ...hits.map((h, i) => [h.n, h.tool, h.event, (h.at / 1000).toFixed(1), ...cols.map(c => c[2][i])])].map(r => r.map(cell).join(',')).join('\r\n');
+}
+
+// Everything a developer needs to look into a problem, as plain text. Email addresses are left out on purpose.
+const hide = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), '(email hidden)').replace(/[\w.+-]+%(?:25)*40[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/gi, '(email hidden)');
+export function report(h, faults, when, browser, layer) {
+  const l = [], line = (k, v) => v && l.push(`${k}: ${v}`);
+  l.push(faults.length ? 'PROBLEM' : 'HIT TO LOOK AT');
+  for (const f of faults) l.push(`- ${f.title}. ${f.why}`);
+  l.push('', 'WHERE'); line('Page', h.page['Page address'] || h.seenOn); line('Page name', h.page['Page name'] || h.page['Page title']); line('Time', when); line('Browser', browser);
+  l.push('', 'HIT'); line('Event', h.event); line('Tool', h.tool === 'Adobe' ? 'Adobe Analytics' : 'Google Analytics'); line('Sent to', `${h.id} (${h.host})`);
+  for (const [g, get] of GROUPS) if (!['Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(k, v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
+  if (layer) l.push('', 'LAST IN THE DATA LAYER BEFORE THIS HIT', layer.length > 3000 ? layer.slice(0, 3000) + '…' : layer);
+  return hide(l.join('\n'));
 }

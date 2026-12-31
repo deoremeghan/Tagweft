@@ -1,5 +1,6 @@
-import { parseHit, isHit, check, table, asText, asSent, asCsv, GROUPS } from './hits.js';
+import { parseHit, isHit, check, table, asText, asSent, asCsv, report, GROUPS } from './hits.js';
 import { workbook } from './xlsx.js';
+import { pageLayers, added, flatten, titleOf } from './layer.js';
 import { loadPlan, readPlan, judge, saysWrong, example, planFrom, results } from './plan.js';
 
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
@@ -7,10 +8,11 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const short = (a, site) => { try { const u = new URL(a); return (site ? u.host : '') + u.pathname + u.search; } catch { return a; } };
 const noIds = () => ({ ga: new Set(), gtm: new Set(), ads: new Set(), aa: new Set(), dtm: new Set() });
+let layer = [], layerKnown = {}, layerId = 1, layerTurn = 0, reading = false;
 let plan = null, planName = '', verdict = null;
 let hits = [], wrong = [], byRequest = new Map(), next = 1, start = 0, newPage = false, dropped = false;
 let tab = null, page = { title: '', url: '', ok: true, gone: false }, ids = noIds();
-const st = { view: 'summary', sel: null, q: '', hide: new Set(), tool: 'All', prop: '', only: 'all', pop: '', keep: true, lock: true, debug: false, msg: '' };
+const st = { view: 'summary', sel: null, q: '', hide: new Set(), tool: 'All', prop: '', only: 'all', lq: '', open: new Set(), pop: '', keep: true, lock: true, debug: false, msg: '' };
 
 /* ---------- Listening ---------- */
 const text = d => {
@@ -40,11 +42,12 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
   if (known) { const again = parseHit(d.url, text(d)); if (again.length === known.length) known.forEach((h, i) => Object.assign(h, again[i])); return later(); }
   start ||= d.timeStamp;
   const sent = text(d);
-  const got = parseHit(d.url, sent, !!d.requestBody?.formData).map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, host: new URL(d.url).hostname, state: 'waiting' }));
+  const got = parseHit(d.url, sent, !!d.requestBody?.formData).map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, host: new URL(d.url).hostname, seenOn: page.url, t: d.timeStamp, state: 'waiting' }));
   if (newPage && got.length) { got[0].first = hits.length > 0; newPage = false; }
   byRequest.set(d.requestId, got);
   got.forEach(h => h.tool === 'Adobe' ? h.ids.forEach(x => ids.aa.add(x)) : addId(h.id));
   hits.push(...got);
+  readLayer(d.timeStamp);
   if (hits.length > MAX) { hits = hits.slice(-MAX); dropped = true; }
   later();
 }, { urls: ['http://*/*', 'https://*/*'] }, ['requestBody']);
@@ -56,7 +59,7 @@ chrome.webNavigation.onCommitted.addListener(d => {
   if (d.frameId !== 0) return;
   if (d.tabId !== tab) return follow();
   if (!st.keep) clear();
-  newPage = true;
+  newPage = true; layerKnown = {}; layerTurn++;
   ids = noIds();
   readTab();
 });
@@ -82,6 +85,25 @@ async function readTab() {
   } catch { page.ok = false; later(); }
 }
 
+// Read passively: at every hit and once a second. What a hit brings to light was there before that hit.
+async function readLayer(hitTime) {
+  if (tab == null || !page.ok || page.gone || reading) return;
+  reading = true;
+  const turn = layerTurn, now = hitTime ? hitTime - 1 : Date.now();
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: pageLayers, args: [Object.fromEntries(Object.entries(layerKnown).map(([k, v]) => [k, { size: v.size, last: v.last }]))] });
+    if (turn !== layerTurn || !r?.result) return;
+    let any = false;
+    for (const [src, x] of Object.entries(r.result)) {
+      const old = layerKnown[src]; layerKnown[src] = x;
+      const more = x.list ? added(old?.all || [], x.all) : x.all;
+      more.forEach(s => { const value = JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); any = true; });
+    }
+    if (layer.length > 1000) layer = layer.slice(-1000);
+    if (any) later();
+  } catch { /* the page is changing or closed */ } finally { reading = false; }
+}
+setInterval(() => readLayer(), 1000);
 async function setDebug(on) {
   st.debug = on; st.msg = '';
   try {
@@ -96,11 +118,11 @@ async function setDebug(on) {
   } catch (e) { st.debug = false; st.msg = 'Debug mode could not be switched on: ' + e.message; }
   draw();
 }
-function clear() { hits = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
+function clear() { hits = []; layer = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
 async function connect(id, following) {
   if (id == null || id === tab) return;
   const debug = st.debug;
-  tab = id; ids = noIds();
+  tab = id; ids = noIds(); layerKnown = {}; layerTurn++;
   // Glancing at another tab must not lose the list; clicking the icon on another tab starts a fresh one.
   if (following && st.keep) newPage = true;
   else { clear(); st.hide.clear(); st.q = ''; st.tool = 'All'; st.prop = ''; }
@@ -128,7 +150,7 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, held: true }; }, true);
 for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => { if (down) down.held = false; if (waiting) { waiting = false; later(); } }, true);
 const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
-const kv = o => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span ${cp(k)}>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div>`;
+const kv = (o, as) => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span ${cp(k)}>${esc(k)}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`).join('')}</div>`;
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
 const list = s => [...s].join(', ') || 'None found';
@@ -162,10 +184,32 @@ const VIEW = {
     const cls = h => (h.n === st.sel ? 'sel ' : '') + (h.first ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}"` : ''} class="${cls(vis[i])}${y == null ? 'e' : ''}">${y == null ? '–' : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
+      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–') : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
-    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${(y.at / 1000).toFixed(1)} s</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || 'no ID')}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button></div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${(y.at / 1000).toFixed(1)} s</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || 'no ID')}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+  },
+  layer() {
+    const q = st.lq.trim().toLowerCase();
+    const bar = `<h1>Data layer</h1><div class="bar"><input id="lq" placeholder="Search names and values" aria-label="Search the data layer" value="${esc(st.lq)}"></div>`;
+    if (!layer.length) return bar + `<div class="empty"><b>No data layer found yet</b><p>TagWeft looks for dataLayer, adobeDataLayer, digitalData and utag_data. This page has none of them, or nothing is in them yet.</p></div>`;
+    const item = x => {
+      const f = flatten(x.value), all = Object.entries(f), hit = q ? all.filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q)) : all, open = st.open.has(x.id) || (q && hit.length);
+      if (q && !hit.length && !x.title.toLowerCase().includes(q)) return '';
+      return `<div class="dl"><div class="dlh"><button class="dlt" data-dl="${x.id}" aria-expanded="${!!open}"><i>${open ? '▾' : '▸'}</i><b>${esc(x.title)}</b> <span class="mut">${esc(x.src)}, ${all.length} ${all.length === 1 ? 'value' : 'values'}</span></button><button class="cph" data-dlc="${x.id}" title="Copy as JSON" aria-label="Copy as JSON">${COPY}</button></div>${open ? kv(Object.fromEntries((q && hit.length ? hit : all).slice(0, 300))) : ''}</div>`;
+    };
+    // Newest first: what came after the last hit, then what came before each hit
+    const out = []; let end = Infinity;
+    for (const h of [null, ...[...hits].reverse()]) {
+      const from = h ? h.t : hits.at(-1)?.t ?? -1;
+      if (!h) { const l = layer.filter(x => x.t >= from).reverse().map(item).join(''); if (l) out.push(`<div class="card"><h2>${hits.length ? 'Since the last hit' : 'So far, before any hit'}</h2>${l}</div>`); end = from; continue; }
+      if (h.t < end || h === hits.at(-1)) {
+        const same = hits.filter(y => y.t === h.t), before = hits.filter(y => y.t < h.t).at(-1)?.t ?? -Infinity, l = layer.filter(x => x.t < h.t && x.t >= before).reverse().map(item).join('');
+        if (l) out.push(`<div class="card" id="before-${h.n}"><h2><span>Before ${same.map(y => `<button class="lnk" data-n="${y.n}">hit ${y.n}, ${esc(y.event)}</button>`).join(' and ')}</span></h2>${l}</div>`);
+        end = h.t;
+      }
+    }
+    return bar + '<div class="hint"><span>What the page handed over, newest first. Click a line to open it. The order is close, not exact.</span></div>' + (out.join('') || '<div class="empty"><b>Nothing matches</b></div>');
   },
   plan() {
     const pick = '<button class="btn main" data-do="load">Load a plan</button>', ex = '<button class="btn" data-do="example">Download example</button>', from = `<button class="btn" data-do="from" ${hits.length ? '' : 'disabled'}>Make one from these hits</button>`;
@@ -182,7 +226,7 @@ const VIEW = {
   },
   checks() {
     if (!hits.length) return '<h1>Checks</h1>' + none();
-    return `<h1>Checks</h1><div class="card"><h2>${wrong.length ? `${wrong.length} ${wrong.length === 1 ? 'thing' : 'things'} to look at in ${hits.length} hits` : `Nothing wrong found in ${hits.length} hits`}</h2>${wrong.map(f => `<div class="fl">${lvl(f)}<div><b>${esc(f.title)}</b><p>${esc(f.why)}</p></div><button class="btn" data-n="${f.n}">Open hit ${f.n}</button></div>`).join('')}</div>`;
+    return `<h1>Checks</h1><div class="card"><h2>${wrong.length ? `${wrong.length} ${wrong.length === 1 ? 'thing' : 'things'} to look at in ${hits.length} hits` : `Nothing wrong found in ${hits.length} hits`}</h2>${wrong.map(f => `<div class="fl">${lvl(f)}<div><b>${esc(f.title)}</b><p>${esc(f.why)}</p></div><span class="row"><button class="btn" data-n="${f.n}">Open hit ${f.n}</button><button class="btn" data-report="${f.n}">Report</button></span></div>`).join('')}</div>`;
   }
 };
 const idPick = () => { const c = perId(hits.filter(h => st.tool === 'All' || h.tool === st.tool)), k = Object.keys(c); return k.length > 1 ? `<select id="prop" aria-label="Property"><option value="">All properties (${k.length})</option>${k.map(x => `<option ${x === st.prop ? 'selected' : ''} value="${esc(x)}">${esc(x)} (${c[x]})</option>`).join('')}</select>` : ''; };
@@ -208,18 +252,18 @@ function draw() {
   verdict = plan && judge(plan, hits);
   // Keep the place, the search box and an opened raw list while new hits come in
   const g = $('.grid'), s = $('.side'), pos = [g?.scrollLeft, g?.scrollTop, s?.scrollTop, $('main').scrollTop], end = g && g.scrollLeft + g.clientWidth >= g.scrollWidth - 4;
-  const raw = $('.side details')?.open, was = $('.side')?.dataset.n, a = document.activeElement, caret = a?.id === 'q' ? [a.selectionStart, a.selectionEnd] : null, popTop = $('.pop')?.scrollTop;
+  const raw = $('.side details')?.open, was = $('.side')?.dataset.n, a = document.activeElement, caret = a?.id === 'q' || a?.id === 'lq' ? [a.id, a.selectionStart, a.selectionEnd] : null, popTop = $('.pop')?.scrollTop;
   let host = ''; try { host = new URL(page.url).hostname; } catch { /* no page yet */ }
   $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `${st.lock ? 'Locked to' : 'Following'} ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('lock', `<svg class="pad" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="${st.lock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}"/></svg>Lock to tab`, st.lock, st.lock ? 'Stays on this tab. Switch off to follow the tab you are looking at' : 'Follows the tab you are looking at. Switch on to stay on this one')}${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Google only: mark hits from this tab so they show in DebugView')}`;
   const b = (v, l, c = '') => `<button data-v="${v}" class="${st.view === v ? 'on' : ''}">${l}${c}</button>`;
-  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}${b('plan', 'Tag plan', verdict?.events.some(e => e.wrong.length) ? `<b class="r">${verdict.events.filter(e => e.wrong.length).length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
+  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('layer', 'Data layer', layer.length ? `<b>${layer.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}${b('plan', 'Tag plan', verdict?.events.some(e => e.wrong.length) ? `<b class="r">${verdict.events.filter(e => e.wrong.length).length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
   $('main').innerHTML = (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + VIEW[st.view]();
   const g2 = $('.grid'), s2 = $('.side');
   if (s2) { s2.dataset.n = st.sel; if (was === String(st.sel)) { s2.scrollTop = pos[2] || 0; s2.querySelector('details').open = !!raw; } }
   if (g2 && g) { g2.scrollLeft = end && st.sel == null ? 1e7 : pos[0]; g2.scrollTop = pos[1]; } else if (g2 && st.sel == null) g2.scrollLeft = 1e7;
   $('main').scrollTop = pos[3];
   if ($('.pop')) $('.pop').scrollTop = popTop || 0;
-  if (caret && $('#q')) { $('#q').focus(); $('#q').setSelectionRange(...caret); }
+  if (caret && $('#' + caret[0])) { $('#' + caret[0]).focus(); $('#' + caret[0]).setSelectionRange(caret[1], caret[2]); }
 }
 function show(n) {
   st.sel = n || null; st.view = 'network';
@@ -233,6 +277,28 @@ function save(blob, ext, what = '') {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `TagWeft ${what === 'example tag plan' ? '' : host + ' '}${what && what + ' '}${new Date().toLocaleDateString('en-CA')}.${ext}`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
+// The problem, the page, the hit and a picture of it, for a ticket. Shown first, so it can be read and changed.
+let shot = null;
+async function openReport(n) {
+  show(n);
+  const h = hits.find(y => y.n === n); if (!h) return;
+  $('.side').scrollTop = 0; $('#toast').classList.remove('on');
+  await new Promise(r => setTimeout(r, 300));
+  shot = null;
+  try { shot = await (await fetch(await chrome.tabs.captureVisibleTab((await chrome.windows.getCurrent()).id, { format: 'png' }))).blob(); } catch { /* the text still works */ }
+  const ua = navigator.userAgentData, browser = `${ua?.brands?.find(b => /Chrome|Edge/.test(b.brand))?.brand || 'Chrome'} ${ua?.brands?.find(b => /Chrom|Edge/.test(b.brand))?.version || ''} on ${ua?.platform || 'computer'}`;
+  const last = layer.filter(x => x.t < h.t && x.src !== 'digitalData' && x.src !== 'utag_data').at(-1);
+  $('#rtext').value = report(h, [...wrong, ...planFaults()].filter(f => f.n === n), new Date(h.t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' }), browser, last && `${last.src}: ${JSON.stringify(last.value, null, 2)}`);
+  const img = $('#rpic'); URL.revokeObjectURL(img.src); img.hidden = !shot; if (shot) img.src = URL.createObjectURL(shot);
+  $('#rcopypic').disabled = $('#rsavepic').disabled = !shot; $('#rsaid').textContent = '';
+  $('#report').showModal();
+  $('#rtext').setSelectionRange(0, 0); $('#rtext').scrollTop = 0;
+}
+const said = t => { $('#rsaid').textContent = t; };
+$('#rcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#rtext').value); said('Text copied. Paste it in the ticket.'); } catch { said('Chrome did not allow copying.'); } };
+$('#rcopypic').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': shot })]); said('Picture copied. Paste it under the text.'); } catch { said('Chrome did not allow copying the picture.'); } };
+$('#rsavepic').onclick = () => { save(shot, 'png', 'report'); said('Picture saved.'); };
+$('#rclose').onclick = () => $('#report').close();
 async function picture(toClipboard) {
   st.pop = ''; draw(); $('#toast').classList.remove('on');
   await new Promise(r => setTimeout(r, 250));
@@ -247,13 +313,18 @@ function excel() {
   const vis = shown();
   const rows = [['Group', 'Detail', ...vis.map(h => `${h.n}. ${h.event}`)], ['', 'Seconds since first hit', ...vis.map(h => (h.at / 1000).toFixed(1))], ...table(vis).map(([g, k, v]) => [g, k, ...v])];
   const f = wrong.filter(y => vis.some(h => h.n === y.n));
-  const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }]);
+  const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }, ...(layer.length ? [{ name: 'Data layer', rows: [['Before hit', 'From', 'Entry', 'Name', 'Value'], ...layer.slice(-300).flatMap(x => { const h = hits.find(y => y.t > x.t); return Object.entries(flatten(x.value)).slice(0, 300).map(([k, v]) => [h ? h.n : '', x.src, x.title, k, v]); })], widths: [10, 18, 30, 40, 60] }] : [])]);
   save(file, 'xlsx');
 }
 document.addEventListener('click', e => {
   if (st.msg) { st.msg = ''; later(); }
   const v = e.target.closest('[data-v]'), n = e.target.closest('[data-n]:not(.side)'), d = e.target.closest('[data-do]')?.dataset.do;
   const hit = e.target.closest('[data-hit]'), sent = e.target.closest('[data-sent]'), tool = e.target.closest('[data-tool]'), c = e.target.closest('[data-c]'), one = (hit || sent) && hits.find(h => h.n === +(hit?.dataset.hit || sent.dataset.sent));
+  const rep = e.target.closest('[data-report]'), dl = e.target.closest('[data-dl]'), dlc = e.target.closest('[data-dlc]'), bef = e.target.closest('[data-before]');
+  if (rep) return openReport(+rep.dataset.report);
+  if (dlc) { const x = layer.find(y => y.id === +dlc.dataset.dlc); return x && copy(JSON.stringify(x.value, null, 2), `Copied from ${x.src}: ${x.title}`); }
+  if (dl) { const i = +dl.dataset.dl; st.open.has(i) ? st.open.delete(i) : st.open.add(i); return draw(); }
+  if (bef) { const h = hits.find(y => y.n === +bef.dataset.before), x = layer.filter(y => y.t < h.t).at(-1); st.lq = ''; if (x) st.open.add(x.id); st.view = 'layer'; draw(); $(`[data-dl="${x?.id}"]`)?.scrollIntoView({ block: 'center' }); return; }
   if (one) return copy(hit ? asText(one) : asSent(one), hit ? `Copied hit ${one.n}: ${one.event}` : `Copied hit ${one.n} as sent`);
   // Dragging over part of a value marks it as usual; anything shorter is a click, also right after a double click
   if (c && !st.pop) { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 24 && getSelection().toString()) return; getSelection().removeAllRanges(); c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c; return copy(v0, `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
@@ -278,10 +349,11 @@ document.addEventListener('click', e => {
   else if (n) show(+n.dataset.n);
 });
 document.addEventListener('keydown', e => {
+  if ($('#report').open) return;
   if (e.key === 'Enter' && e.target.matches('th[data-n]')) show(+e.target.dataset.n);
   if (e.key === 'Escape') { if (st.pop) st.pop = ''; else st.sel = null; draw(); }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { st.q = e.target.value; draw(); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') { st.q = e.target.value; draw(); } if (e.target.id === 'lq') { st.lq = e.target.value; draw(); } });
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'file') { if (t.files[0]) openPlan(t.files[0]); t.value = ''; return; }
