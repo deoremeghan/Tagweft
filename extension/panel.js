@@ -122,7 +122,11 @@ chrome.windows.onFocusChanged.addListener(follow);
 
 /* ---------- Screens ---------- */
 let queued = false;
-const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; draw(); }, 80); } };
+// While the mouse button is down the page is left alone, or a hit arriving mid-click would swallow the click.
+let down = null, waiting = false;
+const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; if (down?.held) waiting = true; else draw(); }, 80); } };
+addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, held: true }; }, true);
+for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => { if (down) down.held = false; if (waiting) { waiting = false; later(); } }, true);
 const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
 const kv = o => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span ${cp(k)}>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div>`;
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
@@ -154,7 +158,7 @@ const VIEW = {
     if (!vis.length) return bar + tools(both) + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events, or choose another property.</p></div>';
     let g0 = '';
     const sites = new Set(vis.map(y => { try { return new URL(y.page['Page address']).host; } catch { return ''; } })).size > 1;
-    const rows = table(vis).filter(([, k, v]) => !q || k.toLowerCase().includes(q) || v.some(y => String(y ?? '').toLowerCase().includes(q)));
+    const rows = [['Event', 'Event name', vis.map(y => y.event)], ...table(vis)].filter(([, k, v]) => !q || k.toLowerCase().includes(q) || v.some(y => String(y ?? '').toLowerCase().includes(q)));
     const cls = h => (h.n === st.sel ? 'sel ' : '') + (h.first ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
@@ -182,7 +186,7 @@ const VIEW = {
   }
 };
 const idPick = () => { const c = perId(hits.filter(h => st.tool === 'All' || h.tool === st.tool)), k = Object.keys(c); return k.length > 1 ? `<select id="prop" aria-label="Property"><option value="">All properties (${k.length})</option>${k.map(x => `<option ${x === st.prop ? 'selected' : ''} value="${esc(x)}">${esc(x)} (${c[x]})</option>`).join('')}</select>` : ''; };
-const tools = both => `<div class="hint">${both ? `<div class="seg">${['All', 'Google', 'Adobe'].map(t => `<button data-tool="${t}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any value to copy it. Click a hit's name to open it.</span></div>`;
+const tools = both => `<div class="hint">${both ? `<div class="seg">${['All', 'Google', 'Adobe'].map(t => `<button data-tool="${t}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any name or value to copy it. Click a hit's name to open it.</span></div>`;
 let toastEnd;
 async function copy(textToCopy, said) {
   try { await navigator.clipboard.writeText(textToCopy); } catch { said = 'Chrome did not allow copying'; }
@@ -251,8 +255,8 @@ document.addEventListener('click', e => {
   const v = e.target.closest('[data-v]'), n = e.target.closest('[data-n]:not(.side)'), d = e.target.closest('[data-do]')?.dataset.do;
   const hit = e.target.closest('[data-hit]'), sent = e.target.closest('[data-sent]'), tool = e.target.closest('[data-tool]'), c = e.target.closest('[data-c]'), one = (hit || sent) && hits.find(h => h.n === +(hit?.dataset.hit || sent.dataset.sent));
   if (one) return copy(hit ? asText(one) : asSent(one), hit ? `Copied hit ${one.n}: ${one.event}` : `Copied hit ${one.n} as sent`);
-  // Marking part of a value by hand must still work
-  if (c && !st.pop) { if (getSelection().toString()) return; c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c; return copy(v0, `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
+  // Dragging over part of a value marks it as usual; anything shorter is a click, also right after a double click
+  if (c && !st.pop) { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 24 && getSelection().toString()) return; getSelection().removeAllRanges(); c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c; return copy(v0, `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
   if (tool) { st.tool = tool.dataset.tool; st.prop = ''; return draw(); }
   if (st.pop && !e.target.closest('.pop') && d !== 'filter' && d !== 'save') { st.pop = ''; if (!v && !n && !d) return draw(); }
   if (v) { st.view = v.dataset.v; draw(); }

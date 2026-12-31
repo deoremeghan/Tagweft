@@ -1,6 +1,6 @@
 # TagWeft: Google and Adobe Analytics debugger
 
-**Version 1.3.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.3.1** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -29,10 +29,10 @@ To update: replace the folder, then press the reload arrow on `chrome://extensio
 
 - **Summary:** the Google and Adobe properties on the page with the hits each one got, Tag Manager, Google Ads and Adobe Tags, consent, and events so far.
 - **Network:** every hit side by side, with search and an event filter. Switch between Google and Adobe, or pick one property or report suite. Click a hit's name to see all of it.
-- **Copy:** one click copies any value. The button on a hit copies the whole hit, or the request exactly as sent.
+- **Copy:** one click copies any name or value. The button on a hit copies the whole hit, or the request exactly as sent.
 - **Download:** Excel, CSV (one row per hit) or a picture of the window. The picture can also be copied.
 - **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Hits to several report suites are counted for each.
-- **Checks:** missing order numbers, values or products, hits sent twice, email addresses being sent, blocked hits, names and values that are too long.
+- **Checks:** missing order numbers, values or products, hits and page views sent twice, email addresses being sent, blocked hits, names and values that are too long.
 - **Tag plan:** load an Excel or CSV file of the events and details a website should send. It shows what is right, wrong, not seen yet, or not in the plan, and the result can be downloaded. It can also make a first plan from the hits it has seen.
 - **Lock to tab:** on, it stays on one tab while you look at others. Off, it follows the tab you are looking at.
 - **Keep hits:** keeps the list when the page or tab changes.

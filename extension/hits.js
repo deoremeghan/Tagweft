@@ -54,8 +54,9 @@ const plain = v => { try { return decodeURIComponent(v); } catch { return v; } }
 const same = h => JSON.stringify([h.details, h.items, h.page, h.vars, h.context]);
 
 export function check(hits) {
-  const out = [], seen = new Map(), orders = new Map();
+  const out = [], seen = new Map(), orders = new Map(), views = new Map();
   for (const h of hits) {
+    if (h.first) views.clear();   // a new page load
     const add = (level, title, why) => out.push({ level, title, why, n: h.n });
     if (h.state === 'blocked') add('bad', `${h.event} did not reach ${h.tool}`, 'Something in this browser stopped it, often an ad blocker.');
     let order;
@@ -77,6 +78,11 @@ export function check(hits) {
     const key = `${h.id}|${h.event}|${same(h)}`, before = seen.get(key);
     if (order && orders.has(order)) add('bad', `Order ${h.details.transaction_id || h.details.purchaseID} was sent twice`, `The same order is in hit ${orders.get(order)}.`);
     else if (before && h.at - before.at < 1000) add('warn', `${h.event} was sent twice`, h.at - before.at < 1 ? `Same details as hit ${before.n}, sent together.` : `Same details as hit ${before.n}, ${Math.round(h.at - before.at)} ms apart.`);
+    if (/^page[_ ]view$/i.test(h.event) && h.page['Page address']) {
+      const last = views.get(h.tool + h.id);
+      if (last && last.page['Page address'] === h.page['Page address'] && same(last) !== same(h)) add('warn', 'One page view was sent twice', `Hit ${last.n} is also a page view of this page, with other details. The page may be counted twice.${h.tool === 'Google' ? ' Often one comes from the website and one from Enhanced measurement in Google Analytics.' : ''}`);
+      views.set(h.tool + h.id, h);
+    }
     if (order && !orders.has(order)) orders.set(order, h.n);
     seen.set(key, h);
   }
