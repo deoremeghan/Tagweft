@@ -1,4 +1,4 @@
-// Opens one Hitlens window, tied to the tab whose icon was clicked. Hits are only read while that window is open.
+// Opens one TagWeft window, tied to the tab whose icon was clicked. Hits are only read while that window is open.
 async function open(tabId) {
   const { win } = await chrome.storage.session.get('win');
   await chrome.storage.session.set({ tab: tabId });

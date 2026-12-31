@@ -1,12 +1,12 @@
-# Hitlens
+# TagWeft: Google Analytics debugger
 
-**Version 1.0.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.0.1** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
 A free Chrome extension for checking Google Analytics 4 on a website. Each time a page tells Google Analytics that something happened (a page was seen, a product went into the bag, an order was placed), it sends a small message called a hit. This tool shows you those hits as they leave your browser, in plain names, and points out what looks wrong.
 
-It opens in its own window beside the website, with one column per hit, so you can compare them side by side.
+It opens in its own window beside the website, with one column per hit, so you can compare them side by side. The name comes from weaving: the weft is the thread that runs across the loom.
 
 ## Who it is for
 
@@ -21,7 +21,7 @@ It opens in its own window beside the website, with one column per hit, so you c
 1. Download this repository (**Code → Download ZIP**) and unzip it somewhere permanent.
 2. Open `chrome://extensions` and switch on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder.
-4. Open a website, click the Hitlens icon, then **Reload the page**.
+4. Open a website, click the TagWeft icon, then **Reload the page**.
 
 To update: replace the folder, then press the reload arrow on `chrome://extensions`.
 
@@ -45,7 +45,7 @@ It asks for access to all websites because it works on any site. It reads hits o
 
 ## Status
 
-Version 1.0.0 is the first version. It passes its tests on a practice shop, with a stand-in for Google. It has not been widely tried on real websites yet. If something looks wrong, please open an issue with the website's address and what you expected to see, and leave out personal data.
+This is an early version. It passes its tests on a practice shop, with a stand-in for Google. It has not been widely tried on real websites yet. If something looks wrong, please open an issue with the website's address and what you expected to see, and leave out personal data.
 
 ## Tests
 

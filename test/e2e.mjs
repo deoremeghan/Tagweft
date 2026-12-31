@@ -22,10 +22,10 @@ const [p]=await Promise.all([ctx.waitForEvent('page'),sw.evaluate(i=>openFor(i),
 const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()=='error'&&errs.push(m.text()));
 await p.setViewportSize({width:1120,height:720});await wait(700);
 const step=async(n,f)=>{try{await f();console.log('PASS',n)}catch(e){console.log('FAIL',n,'\n   ',e.message.slice(0,500));process.exitCode=1}};
-const main=()=>p.innerText('main'),shot=n=>p.screenshot({path:`/tmp/hitlens-${n}.png`});
+const main=()=>p.innerText('main'),shot=n=>p.screenshot({path:`/tmp/tagweft-${n}.png`});
 const nav=v=>p.click(`[data-v=${v}]`);const heads=()=>p.$$eval('thead th[data-n]',x=>x.map(y=>y.firstChild.textContent));
 let shownBy=false;
-await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No Google Analytics hits yet/.test(t));shownBy=/Hitlens 1\.0\.0\s+Created by Meghan/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
+await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No Google Analytics hits yet/.test(t));shownBy=/TagWeft 1\.0\.1\s+Created by Meghan/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
 await step('Reload button brings the first hit',async()=>{await p.click('[data-do=reload]');await wait(1200);await nav('network');assert.deepEqual(await heads(),['page_view'])});
 await step('another tab is not mixed in',async()=>{await other.reload();await wait(500);assert.equal((await heads()).length,1)});
 await step('beacon with three events together',async()=>{await site.evaluate(()=>beacon([{en:'view_item',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue ~~ Saree~pr6500~qt1~k0weave~v0Maheshwari'},{en:'scroll','epn.percent_scrolled':'90'},{en:'add_to_cart',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue~pr6500'}]));await wait(500);assert.deepEqual(await heads(),['page_view','view_item','scroll','add_to_cart']);const t=await main();assert(/weave/.test(t)&&/Maheshwari/.test(t)&&/Tissue ~ Saree/.test(t))});

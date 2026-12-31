@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Hitlens: Google Analytics debugger",
-  "short_name": "Hitlens",
-  "version": "1.0.0",
+  "name": "TagWeft: Google Analytics debugger",
+  "short_name": "TagWeft",
+  "version": "1.0.1",
   "description": "See, compare and check the Google Analytics 4 hits a website sends. Everything stays in your browser.",
   "author": "Meghan",
-  "homepage_url": "https://github.com/deoremeghan/Hitlens",
+  "homepage_url": "https://github.com/deoremeghan",
   "minimum_chrome_version": "116",
   "permissions": ["webRequest", "webNavigation", "declarativeNetRequestWithHostAccess", "scripting", "storage"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js" },
-  "action": { "default_title": "Open Hitlens for this tab", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
+  "action": { "default_title": "Open TagWeft for this tab", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
   "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" }
 }

@@ -102,8 +102,8 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 const kv = o => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span>${esc(k)}</span><div>${esc(v)}</div>`).join('')}</div>`;
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
 const list = s => [...s].join(', ') || 'None found';
-const none = () => page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the Hitlens icon on its tab.</p></div>`
-  : !page.ok ? `<div class="empty"><b>Chrome does not let tools look at this page</b><p>Go to a website in that tab, or click the Hitlens icon on another tab.</p></div>`
+const none = () => page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the TagWeft icon on its tab.</p></div>`
+  : !page.ok ? `<div class="empty"><b>Chrome does not let tools look at this page</b><p>Go to a website in that tab, or click the TagWeft icon on another tab.</p></div>`
   : `<div class="empty"><b>No Google Analytics hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><button class="btn" data-do="reload">Reload the page</button></div>`;
 const shown = () => hits.filter(h => !st.hide.has(h.event));
 
@@ -143,9 +143,9 @@ function draw() {
   const g = $('.grid'), s = $('.side'), pos = [g?.scrollLeft, g?.scrollTop, s?.scrollTop, $('main').scrollTop], end = g && g.scrollLeft + g.clientWidth >= g.scrollWidth - 4;
   const raw = $('.side details')?.open, was = $('.side')?.dataset.n, a = document.activeElement, caret = a?.id === 'q' ? [a.selectionStart, a.selectionEnd] : null, popTop = $('.pop')?.scrollTop;
   let host = ''; try { host = new URL(page.url).hostname; } catch { /* no page yet */ }
-  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>Hitlens</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `Connected to ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Mark hits from this tab so they show in Google Analytics DebugView')}`;
+  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `Connected to ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Mark hits from this tab so they show in Google Analytics DebugView')}`;
   const b = (v, l, c = '') => `<button data-v="${v}" class="${st.view === v ? 'on' : ''}">${l}${c}</button>`;
-  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}<footer>Hitlens ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
+  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
   $('main').innerHTML = VIEW[st.view]();
   const g2 = $('.grid'), s2 = $('.side');
   if (s2) { s2.dataset.n = st.sel; if (was === String(st.sel)) { s2.scrollTop = pos[2] || 0; s2.querySelector('details').open = !!raw; } }
@@ -167,7 +167,7 @@ function excel() {
   const f = wrong.filter(y => vis.some(h => h.n === y.n));
   const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }]);
   let host = 'hits'; try { host = new URL(page.url).hostname; } catch { /* keep */ }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = `Hitlens ${host} ${new Date().toLocaleDateString('en-CA')}.xlsx`; a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = `TagWeft ${host} ${new Date().toLocaleDateString('en-CA')}.xlsx`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 document.addEventListener('click', e => {
