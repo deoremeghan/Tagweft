@@ -1,6 +1,6 @@
 # TagWeft: Google Analytics debugger
 
-**Version 1.0.1** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.1.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -30,12 +30,13 @@ To update: replace the folder, then press the reload arrow on `chrome://extensio
 - **Summary:** the Google Analytics, Tag Manager and Ads IDs on the page, consent, and events so far.
 - **Network:** every hit side by side, with search, event filter and Excel download. Click a hit to see all of it.
 - **Checks:** missing order numbers, values or products, hits sent twice, email addresses being sent, blocked hits, names and values that are too long.
-- **Keep hits:** keeps the list when the page changes.
-- **Debug mode:** marks this tab's hits for DebugView. Off at the start. Closing the window switches it off. Marked hits can be left out of reports if the property filters developer traffic.
+- **Lock to tab:** on, it stays on one tab while you look at others. Off, it follows the tab you are looking at.
+- **Keep hits:** keeps the list when the page or tab changes.
+- **Debug mode:** marks this tab's hits for DebugView. Off at the start. Closing the window or moving to another tab switches it off. Marked hits can be left out of reports if the property filters developer traffic.
 
 ## Privacy
 
-It asks for access to all websites because it works on any site. It reads hits only from the tab it was opened on, only while its window is open, and sends nothing anywhere.
+It asks for access to all websites because it works on any site. It reads hits only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere.
 
 ## Limits
 

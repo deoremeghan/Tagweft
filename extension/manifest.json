@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TagWeft: Google Analytics debugger",
   "short_name": "TagWeft",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "See, compare and check the Google Analytics 4 hits a website sends. Everything stays in your browser.",
   "author": "Meghan",
   "homepage_url": "https://github.com/deoremeghan",

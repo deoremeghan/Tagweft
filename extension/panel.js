@@ -4,10 +4,10 @@ import { workbook } from './xlsx.js';
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const short = a => { try { const u = new URL(a); return u.pathname + u.search; } catch { return a; } };
+const short = (a, site) => { try { const u = new URL(a); return (site ? u.host : '') + u.pathname + u.search; } catch { return a; } };
 let hits = [], wrong = [], byRequest = new Map(), next = 1, start = 0, newPage = false, dropped = false;
 let tab = null, page = { title: '', url: '', ok: true, gone: false }, ids = { ga: new Set(), gtm: new Set(), ads: new Set() };
-const st = { view: 'summary', sel: null, q: '', hide: new Set(), pop: false, keep: true, debug: false, msg: '' };
+const st = { view: 'summary', sel: null, q: '', hide: new Set(), pop: false, keep: true, lock: true, debug: false, msg: '' };
 
 /* ---------- Listening ---------- */
 const text = d => {
@@ -47,7 +47,8 @@ chrome.webRequest.onCompleted.addListener(d => finish(d, d.statusCode < 400 ? 's
 chrome.webRequest.onErrorOccurred.addListener(d => finish(d, /BLOCKED/.test(d.error) ? 'blocked' : 'unsure', ''), { urls: ['http://*/*', 'https://*/*'] });
 
 chrome.webNavigation.onCommitted.addListener(d => {
-  if (d.tabId !== tab || d.frameId !== 0) return;
+  if (d.frameId !== 0) return;
+  if (d.tabId !== tab) return follow();
   if (!st.keep) clear();
   newPage = true;
   ids = { ga: new Set(), gtm: new Set(), ads: new Set() };
@@ -76,7 +77,7 @@ async function readTab() {
 }
 
 async function setDebug(on) {
-  st.debug = on;
+  st.debug = on; st.msg = '';
   try {
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [RULE],
@@ -90,11 +91,28 @@ async function setDebug(on) {
   draw();
 }
 function clear() { hits = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
-async function connect(id) {
+async function connect(id, following) {
   if (id == null || id === tab) return;
-  tab = id; clear(); st.hide.clear(); st.q = ''; ids = { ga: new Set(), gtm: new Set(), ads: new Set() };
-  await setDebug(st.debug); await readTab();
+  const debug = st.debug;
+  tab = id; ids = { ga: new Set(), gtm: new Set(), ads: new Set() };
+  // Glancing at another tab must not lose the list; clicking the icon on another tab starts a fresh one.
+  if (following && st.keep) newPage = true;
+  else { clear(); st.hide.clear(); st.q = ''; }
+  // Never start marking another website's hits by surprise.
+  if (debug) { await setDebug(false); st.msg = 'Debug mode was switched off because you moved to another tab.'; }
+  await readTab();
 }
+// Unlocked: go to the web page the person is looking at. Chrome's own pages and this window are passed over.
+async function follow() {
+  if (st.lock) return;
+  try {
+    const w = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    const t = w.tabs?.find(y => y.active);
+    if (!st.lock && t && /^https?:/.test(t.url || t.pendingUrl || '')) await connect(t.id, true);
+  } catch { /* no browser window open */ }
+}
+chrome.tabs.onActivated.addListener(follow);
+chrome.windows.onFocusChanged.addListener(follow);
 
 /* ---------- Screens ---------- */
 let queued = false;
@@ -118,15 +136,16 @@ const VIEW = {
   },
   network() {
     const names = [...new Set(hits.map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), flag = new Set(wrong.map(f => f.n));
-    const bar = `<h1>Network</h1>${st.msg ? `<div class="note">${esc(st.msg)}</div>` : ''}${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="pop" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length ? '' : 'disabled'}>Clear</button><button class="btn" data-do="excel" ${vis.length ? '' : 'disabled'}>Download Excel</button>${st.pop ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
+    const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="pop" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length ? '' : 'disabled'}>Clear</button><button class="btn" data-do="excel" ${vis.length ? '' : 'disabled'}>Download Excel</button>${st.pop ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
     if (!hits.length) return bar + none();
     if (!vis.length) return bar + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events.</p></div>';
     let g0 = '';
+    const sites = new Set(vis.map(y => { try { return new URL(y.page['Page address']).host; } catch { return ''; } })).size > 1;
     const rows = table(vis).filter(([, k, v]) => !q || k.toLowerCase().includes(q) || v.some(y => String(y ?? '').toLowerCase().includes(q)));
     const cls = h => (h.n === st.sel ? 'sel ' : '') + (h.first ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td data-n="${vis[i].n}" title="${esc(y)}" class="${cls(vis[i])}${y == null ? 'e' : ''}">${y == null ? '–' : esc(k === 'Page address' ? short(y) : y)}</td>`).join('')}</tr>`;
+      return head + `<tr><td title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td data-n="${vis[i].n}" title="${esc(y)}" class="${cls(vis[i])}${y == null ? 'e' : ''}">${y == null ? '–' : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
     return `${bar}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}">${esc(y.event)}<small>Hit ${y.n}, ${(y.at / 1000).toFixed(1)} s</small></th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div>${wrong.filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
@@ -143,10 +162,10 @@ function draw() {
   const g = $('.grid'), s = $('.side'), pos = [g?.scrollLeft, g?.scrollTop, s?.scrollTop, $('main').scrollTop], end = g && g.scrollLeft + g.clientWidth >= g.scrollWidth - 4;
   const raw = $('.side details')?.open, was = $('.side')?.dataset.n, a = document.activeElement, caret = a?.id === 'q' ? [a.selectionStart, a.selectionEnd] : null, popTop = $('.pop')?.scrollTop;
   let host = ''; try { host = new URL(page.url).hostname; } catch { /* no page yet */ }
-  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `Connected to ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Mark hits from this tab so they show in Google Analytics DebugView')}`;
+  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `${st.lock ? 'Locked to' : 'Following'} ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('lock', `<svg class="pad" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="${st.lock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}"/></svg>Lock to tab`, st.lock, st.lock ? 'Stays on this tab. Switch off to follow the tab you are looking at' : 'Follows the tab you are looking at. Switch on to stay on this one')}${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Mark hits from this tab so they show in Google Analytics DebugView')}`;
   const b = (v, l, c = '') => `<button data-v="${v}" class="${st.view === v ? 'on' : ''}">${l}${c}</button>`;
   $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
-  $('main').innerHTML = VIEW[st.view]();
+  $('main').innerHTML = (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + VIEW[st.view]();
   const g2 = $('.grid'), s2 = $('.side');
   if (s2) { s2.dataset.n = st.sel; if (was === String(st.sel)) { s2.scrollTop = pos[2] || 0; s2.querySelector('details').open = !!raw; } }
   if (g2 && g) { g2.scrollLeft = end && st.sel == null ? 1e7 : pos[0]; g2.scrollTop = pos[1]; } else if (g2 && st.sel == null) g2.scrollLeft = 1e7;
@@ -171,10 +190,12 @@ function excel() {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 document.addEventListener('click', e => {
+  if (st.msg) { st.msg = ''; later(); }
   const v = e.target.closest('[data-v]'), n = e.target.closest('[data-n]:not(.side)'), d = e.target.closest('[data-do]')?.dataset.do;
   if (st.pop && !e.target.closest('.pop') && d !== 'pop') { st.pop = false; if (!v && !n && !d) return draw(); }
   if (v) { st.view = v.dataset.v; draw(); }
   else if (d === 'keep') { st.keep = !st.keep; chrome.storage.local.set({ keep: st.keep }); draw(); }
+  else if (d === 'lock') { st.lock = !st.lock; chrome.storage.local.set({ lock: st.lock }); draw(); follow(); }
   else if (d === 'debug') setDebug(!st.debug);
   else if (d === 'pop') { st.pop = !st.pop; draw(); }
   else if (d === 'clear') { clear(); draw(); }
@@ -197,7 +218,8 @@ document.addEventListener('change', e => {
 
 /* ---------- Start ---------- */
 chrome.storage.session.onChanged.addListener(c => { if (c.tab?.newValue != null) connect(c.tab.newValue); });
-const { keep } = await chrome.storage.local.get('keep');
-if (keep === false) st.keep = false;
+const saved = await chrome.storage.local.get(['keep', 'lock']);
+if (saved.keep === false) st.keep = false;
+if (saved.lock === false) st.lock = false;
 draw();
 await connect((await chrome.storage.session.get('tab')).tab);
