@@ -3,7 +3,7 @@
 // Runs inside the page, only when the person presses Find. Plain data only, never a getter, and it stops by itself.
 export function findInPage(q) {
   const w = window, out = [], seen = new Set(), line = [], end = performance.now() + 900; q = q.toLowerCase(); let n = 0;
-  const has = s => String(s).toLowerCase().includes(q), plain = v => v == null || typeof v === 'object' || typeof v === 'function' || typeof v === 'symbol' ? null : String(v);
+  const bq = q.replace(/[^a-z0-9]+/g, ''), has = s => { s = String(s).toLowerCase(); return s.includes(q) || (!!bq && s.replace(/[^a-z0-9]+/g, '').includes(bq)); }, plain = v => v == null || typeof v === 'object' || typeof v === 'function' || typeof v === 'symbol' ? null : String(v);
   const keys = o => { const l = []; for (const k of Object.getOwnPropertyNames(o).slice(0, 4000)) { const d = Object.getOwnPropertyDescriptor(o, k); if (d && 'value' in d && typeof d.value !== 'function' && !(Array.isArray(o) && k === 'length')) l.push([k, d.value]); } return l; };
   const near = o => Object.fromEntries(keys(o).map(([k, v]) => [k, plain(v)]).filter(([, v]) => v != null).slice(0, 25).map(([k, v]) => [k, v.slice(0, 200)]));
   const put = x => { if (out.length < 200) out.push(x); };

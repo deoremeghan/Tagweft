@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "TagWeft: analytics tag debugger",
   "short_name": "TagWeft",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "See, compare and copy the analytics hits a website sends, and check them against your own plan. Everything stays in your browser.",
   "author": "Meghan Deore",
   "homepage_url": "https://github.com/deoremeghan/Tagweft",

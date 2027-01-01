@@ -212,11 +212,14 @@ let down = null, waiting = false;
 const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; if (down?.held) waiting = true; else draw(); }, 80); } };
 addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, held: true }; }, true);
 for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => { if (down) down.held = false; if (waiting) { waiting = false; later(); } }, true);
+// Search that ignores the separators between words, so 'page name', 'pagename' and 'page-name' all match 'page_name'
+const bare = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+const hits_q = (hay, q, bq) => { hay = String(hay ?? '').toLowerCase(); return hay.includes(q) || (!!bq && bare(hay).includes(bq)); };
 const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
 // Many products in one cell: shown side by side, copied one per line, so they paste down an Excel column
 const cellText = (y, q) => {
   const l = String(y).split('\n'); if (l.length < 2) return esc(y);
-  const hit = q ? l.filter(x => x.toLowerCase().includes(q)) : [];
+  const bq = bare(q), hit = q ? l.filter(x => hits_q(x, q, bq)) : [];
   return hit.length && hit.length < l.length ? `<b>${hit.length} of ${l.length}:</b> ${esc(hit.join(', '))}` : esc(l.join(', '));
 };
 const goods = h => h.items.map((it, i) => {
@@ -266,14 +269,14 @@ const VIEW = {
     ${hits.length ? `<div class="two"><div class="card"><h2>Events on this visit</h2>${kv(ev)}</div><div class="card"><h2>Checks <span class="tag ${wrong.length ? 'bad' : ''}">${wrong.length ? wrong.length + ' to look at' : 'Nothing found'}</span></h2><div class="kv" style="grid-template-columns:1fr">${wrong.slice(0, 8).map(f => `<div>${esc(f.title)}</div>`).join('') || '<div>No problems in the hits so far.</div>'}${wrong.length > 8 ? `<span>and ${wrong.length - 8} more</span>` : ''}</div></div></div>` : none()}`;
   },
   network() {
-    const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), late = new Set(wrong.filter(f => f.late).map(f => f.n)), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
+    const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), bq = bare(q), vis = shown(), late = new Set(wrong.filter(f => f.late).map(f => f.n)), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
     const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length && !saved ? '' : 'disabled'} ${piles().length > 1 ? 'aria-haspopup="true">Clear ▾' : '>Clear'}</button><button class="btn" data-do="save" aria-haspopup="true">Save or open ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button><hr><button data-do="savevisit" ${hits.length ? '' : 'disabled'}><b>Save this visit</b>To open in TagWeft later, or send to a colleague</button><button data-do="openvisit"><b>Open a saved visit</b>See it just as it was</button></div>` : ''}${st.pop === 'clear' ? `<div class="pop menu clr">${piles().map(o => `<button data-clear="${esc(o.k)}"><b>${esc(o.id || o.tool)}</b>${o.id ? esc(o.tool) + ', ' : ''}${o.n} ${o.n === 1 ? 'hit' : 'hits'}</button>`).join('')}<hr><button data-do="clearall"><b>Everything</b>All hits, the data layer and the tests</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
     const both = new Set(vis.map(h => h.tool)).size > 1, many = Object.keys(perId(vis)).length > 1;
     if (!hits.length) return bar + none();
     if (!vis.length) return bar + tools(both) + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events, or choose another property.</p></div>';
     let g0 = '';
     const sites = new Set(vis.map(y => { try { return new URL(y.page['Page address']).host; } catch { return ''; } })).size > 1;
-    const rows = [['Event', 'Event name', vis.map(y => y.event)], ...table(vis)].filter(([, k, v]) => !q || k.toLowerCase().includes(q) || v.some(y => String(y ?? '').toLowerCase().includes(q)));
+    const rows = [['Event', 'Event name', vis.map(y => y.event)], ...table(vis)].filter(([, k, v]) => !q || hits_q(k, q, bq) || v.some(y => hits_q(y, q, bq)));
     const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
@@ -291,12 +294,12 @@ Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\
     return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>${quiet.length ? 'TagWeft could not read the tests here' : hits.length ? 'No tests found' : 'No tests seen yet'}</b><p>${!hits.length && !saved ? 'No hits have been seen either, so this page may have loaded before TagWeft was watching. Tests are often named in the hits. Reload the page to see them.</p><button class="btn" data-do="reload">Reload the page</button><p>' : ''}${quiet.length ? 'A testing product is on this page, and tests may well be running. This site keeps their names in a place TagWeft does not know yet. Type one test you know is running, and TagWeft will find the place and remember it.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p><button class="btn ${quiet.length ? 'main' : ''}" data-do="teach">Find a test</button></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'TagWeft cannot tell if a test is running. Press Find a test if you know one is.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span>${run.length ? '<button class="btn" data-do="teach">Find a test that is missing</button>' : ''}</div>${rules.length ? `<div class="card"><h2>Places you showed TagWeft</h2>${rules.map((r, i) => `<div class="fl" style="grid-template-columns:1fr 200px auto"><b>${esc(r.label)}</b><span class="mut">${r.host === '*' ? 'Every site' : esc(r.host)}</span><button class="btn" data-rule="${i}">Remove</button></div>`).join('')}</div>` : ''}`;
   },
   layer() {
-    const q = st.lq.trim().toLowerCase();
+    const q = st.lq.trim().toLowerCase(), bq = bare(q);
     const bar = `<h1>Data layer</h1><div class="bar"><input id="lq" placeholder="Search names and values" aria-label="Search the data layer" value="${esc(st.lq)}">${layer.length ? '<button class="btn" data-do="clearlayer">Clear</button>' : ''}</div>`;
     if (!layer.length) return bar + `<div class="empty"><b>No data layer found yet</b><p>TagWeft looks for dataLayer, adobeDataLayer, digitalData and utag_data. This page has none of them, or nothing is in them yet.</p></div>`;
     const item = x => {
-      const f = flatten(x.value), all = Object.entries(f), hit = q ? all.filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q)) : all, open = st.open.has(x.id) || (q && hit.length);
-      if (q && !hit.length && !x.title.toLowerCase().includes(q)) return '';
+      const f = flatten(x.value), all = Object.entries(f), hit = q ? all.filter(([k, v]) => hits_q(k, q, bq) || hits_q(v, q, bq)) : all, open = st.open.has(x.id) || (q && hit.length);
+      if (q && !hit.length && !hits_q(x.title, q, bq)) return '';
       return `<div class="dl"><div class="dlh"><button class="dlt" data-dl="${x.id}" aria-expanded="${!!open}"><i>${open ? '▾' : '▸'}</i><b>${esc(x.title)}</b> <span class="mut">${esc(x.src)}, ${all.length} ${all.length === 1 ? 'value' : 'values'}</span></button><button class="cph" data-dlc="${x.id}" title="Copy as JSON" aria-label="Copy as JSON">${COPY}</button></div>${open ? kv(Object.fromEntries((q && hit.length ? hit : all).slice(0, 300))) : ''}</div>`;
     };
     // Newest first: what came after the last hit, then what came before each hit
@@ -458,9 +461,9 @@ const WHERE = { page: 'In the page', local: 'Kept by the browser', session: 'Kep
 const placeName = f => f.kind === 'hit' ? `${f.tool}: ${f.path[0]}` : `${WHERE[f.kind]}: ${f.path.join('.')}`;
 let teach = { list: [], pick: -1, rule: null, q: '', word: '' };
 async function findTest(q) {
-  const found = [], put = f => { const k = `${f.kind}|${f.tool || ''}|${f.path.map(x => /^\d+$/.test(x) ? '*' : x).join('.')}`, o = found.find(x => x.k === k); if (o) o.times++; else found.push({ ...f, k, times: 1 }); }, low = q.toLowerCase();
-  for (const h of [...hits].reverse()) for (const [k, v] of Object.entries(hitFields(h))) if (String(v).toLowerCase().includes(low)) put({ kind: 'hit', tool: h.tool, path: [k], value: String(v) });
-  const walk = (v, path, near) => { if (v && typeof v === 'object') { const n = Object.fromEntries(Object.entries(v).filter(([, y]) => y != null && typeof y !== 'object').slice(0, 25).map(([x, y]) => [x, String(y)])); for (const [k, x] of Object.entries(v)) if (path.length < 10) { if (x && typeof x === 'object' && k.toLowerCase().includes(low)) put({ kind: 'layer', path: [...path, k], value: '', key: true, inside: Object.fromEntries(Object.entries(x).filter(([, y]) => y != null && typeof y !== 'object').map(([a, y]) => [a, String(y)])) }); walk(x, [...path, k], n); } } else if (v != null && path.length && (String(v).toLowerCase().includes(low) || path.at(-1).toLowerCase().includes(low))) put({ kind: 'layer', path, value: String(v), near, key: !String(v).toLowerCase().includes(low) }); };
+  const found = [], put = f => { const k = `${f.kind}|${f.tool || ''}|${f.path.map(x => /^\d+$/.test(x) ? '*' : x).join('.')}`, o = found.find(x => x.k === k); if (o) o.times++; else found.push({ ...f, k, times: 1 }); }, low = q.toLowerCase(), blow = bare(q);
+  for (const h of [...hits].reverse()) for (const [k, v] of Object.entries(hitFields(h))) if (hits_q(v, low, blow)) put({ kind: 'hit', tool: h.tool, path: [k], value: String(v) });
+  const walk = (v, path, near) => { if (v && typeof v === 'object') { const n = Object.fromEntries(Object.entries(v).filter(([, y]) => y != null && typeof y !== 'object').slice(0, 25).map(([x, y]) => [x, String(y)])); for (const [k, x] of Object.entries(v)) if (path.length < 10) { if (x && typeof x === 'object' && hits_q(k, low, blow)) put({ kind: 'layer', path: [...path, k], value: '', key: true, inside: Object.fromEntries(Object.entries(x).filter(([, y]) => y != null && typeof y !== 'object').map(([a, y]) => [a, String(y)])) }); walk(x, [...path, k], n); } } else if (v != null && path.length && (hits_q(v, low, blow) || hits_q(path.at(-1), low, blow))) put({ kind: 'layer', path, value: String(v), near, key: !String(v).toLowerCase().includes(low) }); };
   for (const x of [...layer].reverse()) walk(x.value, []);
   let failed = '';
   if (!saved && tab != null && page.ok && !page.gone) try {
