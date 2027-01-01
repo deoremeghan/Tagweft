@@ -1,0 +1,109 @@
+TAGWEFT: WHAT TO PASTE INTO THE CHROME WEB STORE FORM
+Version 1.7.0
+
+Publisher name (in your account settings): Meghan Deore
+
+Before you start: PRIVACY.md must already be on GitHub, or the privacy link will not open.
+
+
+=== STORE LISTING TAB ===
+
+Title and summary: filled in from the zip.
+
+DESCRIPTION
+TagWeft shows the analytics hits a website sends, next to each other, in a window of its own. Use it to see what was sent, compare one hit with another, copy any value with one click, and find what is missing.
+
+What you can do
+• See every hit in a table, with page, event, product and visitor details in plain groups
+• See when each hit was sent, by the clock and since the page opened
+• Copy any name, value or whole hit with one click
+• See what the page put in its data layer before each hit
+• Get a list of faults, such as a purchase with no order number, a page view sent late or an email address being sent
+• See which A/B tests the visitor is in and which version is shown, for many well-known testing products
+• Save a visit as a file, then open it later or share it with a colleague
+• Load your own tag plan (Excel or CSV) and see which events are right, wrong or not seen yet
+• Lock the window to one tab, or let it follow you
+• Keep hits as you move from page to page
+• Download as Excel, CSV or a picture, or write a report for a ticket
+
+What it reads
+Google Analytics 4, Adobe Analytics and Web SDK, Amplitude, and common advertising and product tools. You can add a tool it does not know.
+
+Your data
+While its window is open, TagWeft reads the page address, title, data layer, running A/B tests and analytics requests of the one tab named in the window. All of it stays in your browser. There is no account, no server and no tracking in TagWeft.
+
+TagWeft is an independent tool. It is not made, supported or approved by Google, Adobe, Amplitude or any other company whose tools it reads.
+
+Made by Meghan Deore: https://www.linkedin.com/in/deoremeghan
+
+CATEGORY: Developer Tools
+LANGUAGE: English
+
+PICTURES
+Store icon: icon-128.png
+Screenshots, in this order: 1-network, 2-checks, 3-tag-plan, 4-data-layer, 5-adobe
+Small promo tile: promo-440x280.png
+Marquee promo tile: leave empty
+
+Homepage URL: https://github.com/deoremeghan/Tagweft
+Support URL: https://github.com/deoremeghan/Tagweft/issues
+Mature content: No
+
+
+=== PRIVACY TAB ===
+
+SINGLE PURPOSE
+TagWeft lets a person inspect and check the analytics hits that the website in one chosen tab sends. It lists the hits, shows their details and the page's data layer, and compares them with the person's own tag plan.
+
+WHY EACH PERMISSION IS NEEDED
+
+webRequest
+Reads the address and contents of analytics requests made by the chosen tab, so they can be listed. This is the main function. Nothing is blocked or changed with this permission.
+
+webNavigation
+Notices when the chosen tab opens a new page, so hits can be grouped by page and the list can start again if "Keep hits" is off.
+
+declarativeNetRequestWithHostAccess
+Used only for Debug mode, which is off until the person switches it on. It adds Google's debug mark to Google Analytics requests of the chosen tab, so they appear in DebugView. The rule is for the session only and is removed when the window closes.
+
+scripting
+Reads the page's data layer, the A/B tests the visitor is in, title and the analytics tags already loaded in the chosen tab. It does not change the page. All scripts are inside the package.
+
+storage
+Keeps the person's settings, tag plan and added tools in the browser, and remembers which tab the window belongs to.
+
+Host permission (all websites)
+People check analytics on any website, including test sites, and hits go to many addresses, including a company's own server. These cannot be known beforehand. TagWeft uses only the tab named in its window, and only while that window is open.
+
+REMOTE CODE
+No, I am not using remote code.
+
+WHAT USER DATA DO YOU COLLECT? Tick these:
+[x] Web history        (address and title of the page being checked)
+[x] User activity      (the site's own hits can describe clicks and scrolls)
+[x] Website content    (data layer and contents of the hits)
+[x] Personally identifiable information   (a site's hits can hold a visitor number or, by mistake, an email address)
+[x] Financial and payment information     (a site's hits can hold order values; TagWeft does not look for card details)
+Nothing leaves the browser, but Google asks for data that is only handled on the computer to be declared too. Ticking too much is safer than too little.
+
+Tick all three promises: data is not sold, not used for unrelated purposes, not used for creditworthiness or lending. All three are true.
+
+PRIVACY POLICY URL
+https://github.com/deoremeghan/Tagweft/blob/main/PRIVACY.md
+
+
+=== DISTRIBUTION TAB ===
+
+Payments: free
+Visibility: Unlisted first (only people with the link can find it). Change to Public when you are happy.
+Regions: all
+
+
+=== TEST INSTRUCTIONS TAB ===
+
+No sign-in is needed.
+1. Open any website that uses Google Analytics.
+2. Click the TagWeft icon. A separate window opens.
+3. Press Reload in that window. The hits appear under Network.
+4. Open Checks, Data layer and Tag plan from the left side.
+Debug mode is optional and off at the start.

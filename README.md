@@ -1,6 +1,6 @@
 # TagWeft: analytics tag debugger
 
-**Version 1.5.0** (31 December 2026). Created by Meghan ([@deoremeghan](https://github.com/deoremeghan)).
+**Version 1.7.0** (1 January 2027). Created by Meghan Deore ([LinkedIn](https://www.linkedin.com/in/deoremeghan), [GitHub](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -33,7 +33,10 @@ To update: replace the folder, or run `git pull` in it. An open TagWeft window n
 - **Download:** Excel, CSV (one row per hit) or a picture of the window. The picture can also be copied.
 - **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Copies such as `D=c3` show the real value, with the copy beside it. Hits to several report suites are counted for each.
 - **Other tools:** Amplitude, Segment and Mixpanel. Ad pixels have a place of their own: Meta, TikTok, Google Ads, Microsoft Ads, Pinterest and LinkedIn. Under **Summary → Add a tool** you can add any other tool by part of its address.
-- **Checks:** missing order numbers, values or products, hits and page views sent twice, email addresses being sent, blocked hits, names and values that are too long.
+- **Experiments:** the A/B tests and personalisation this visitor is in, with the version shown. It reads Optimizely, VWO, AB Tasty, Kameleoon, Convert, GrowthBook, Dynamic Yield and PostHog from the page, LaunchDarkly, Statsig, Split, Optimizely Feature, Amplitude and Mixpanel experiments from what they send, and any test named in a hit or the data layer. Monetate and Adobe Target are read when the site shares their tests with the page. Other testing products are named when found. A version that changes during the visit is pointed out.
+- **Save a visit:** keep the hits, data layer and tests as a file, and open it later or on another computer with TagWeft. Email addresses are hidden unless you choose otherwise.
+- **How to read this:** a guide inside the window explains every colour, mark, switch and key.
+- **Checks:** missing order numbers, values or products, hits and page views sent twice, page views sent late (3 seconds or more after the page opened), email addresses being sent, blocked hits, names and values that are too long.
 - **Data layer:** what the page handed over before each hit, from `dataLayer`, `adobeDataLayer`, `digitalData` and `utag_data`. It is only read, never changed.
 - **Report:** the problem, page, hit, last data layer entry and a picture, ready for a ticket. Email addresses are hidden in the text.
 - **Tag plan:** load an Excel or CSV file of the events and details a website should send. It shows what is right, wrong, not seen yet, or not in the plan, and the result can be downloaded. It can also make a first plan from the hits it has seen.
@@ -59,6 +62,8 @@ One row for each event and detail. **Tag plan → Download example** gives a rea
 | Property | Optional: check only one property or report suite |
 
 ## Privacy
+
+The full text is in [PRIVACY.md](PRIVACY.md). TagWeft is an independent tool, not made, supported or approved by Google, Adobe, Amplitude or any other company whose tools it reads.
 
 It asks for access to all websites because it works on any site. It reads hits and the data layer only from the tab named at the top of its window (with the lock off, the tab you are looking at), only while its window is open, and sends nothing anywhere. A loaded tag plan and the tools you add are kept in your browser until you remove it.
 

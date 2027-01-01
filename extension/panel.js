@@ -1,16 +1,19 @@
-import { parseHit, isHit, check, table, asText, asSent, asCsv, report, GROUPS } from './hits.js';
+import { parseHit, isHit, check, table, asText, asSent, asCsv, report, clock, GROUPS } from './hits.js';
 import { workbook } from './xlsx.js';
 import { fullName, idName, BUILT_IN } from './vendors.js';
 import { pageLayers, added, changes, flatten, titleOf } from './layer.js';
 import { loadPlan, readPlan, judge, saysWrong, example, planFrom, results } from './plan.js';
+import { pageTests, productOf, PRODUCTS, carries, fromRequest, fromHit, named, note, overall, testName, version } from './experiments.js';
+import { pack, unpack as openVisit } from './visit.js';
 
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const short = (a, site) => { try { const u = new URL(a); return (site ? u.host : '') + u.pathname + u.search; } catch { return a; } };
 const noIds = () => ({ ga: new Set(), gtm: new Set(), ads: new Set(), aa: new Set(), dtm: new Set() });
-let own = [], load = 0;
+let own = [], load = 0, opened = 0;
 let layer = [], layerKnown = {}, layerId = 1, layerTurn = 0, reading = false;
+let tests = [], products = new Set(), saved = null;
 let plan = null, planName = '', verdict = null;
 let hits = [], wrong = [], byRequest = new Map(), next = 1, start = 0, newPage = false, dropped = false;
 let tab = null, page = { title: '', url: '', ok: true, gone: false }, ids = noIds();
@@ -30,7 +33,8 @@ async function unpack(d, empty) {
   try {
     const sent = await new Response(new Blob(d.requestBody.raw.map(p => p.bytes)).stream().pipeThrough(new DecompressionStream('gzip'))).text(), i = hits.indexOf(empty);
     if (i < 0) return;
-    const { n, at, host, seenOn, t, load: l, state, status, url, first: f } = empty, got = parseHit(d.url, sent, false, own).map((h, k) => ({ ...h, url, body: sent, n: k ? next++ : n, at, host, seenOn, t, load: l, state, status, first: k ? undefined : f }));
+    const { n, at, since, took, host, seenOn, t, load: l, state, status, url, first: f } = empty, got = parseHit(d.url, sent, false, own).map((h, k) => ({ ...h, url, body: sent, n: k ? next++ : n, at, since, took, host, seenOn, t, load: l, state, status, first: k ? undefined : f }));
+    got.forEach(h => { h.req = empty.req; h.form = false; }); got.forEach(readTests);
     hits.splice(i, 1, ...got); if (byRequest.has(d.requestId)) byRequest.set(d.requestId, got); later();
   } catch { /* stays unread */ }
 }
@@ -49,8 +53,10 @@ function addId(id) {
   if (to && !to.has(id)) { to.add(id); later(); }
 }
 chrome.webRequest.onBeforeRequest.addListener(d => {
-  if (d.tabId !== tab) return;
+  if (d.tabId !== tab || saved) return;
   noteTag(d.url);
+  const made = productOf(d.url); if (made && !products.has(made)) { products.add(made); later(); }
+  if (carries(d.url)) { const at = here(undefined, d.timeStamp); bodyOf(d).then(b => addTests(fromRequest(d.url, b), at)).catch(() => {}); }
   if (!isHit(d.url, own)) return;
   const known = byRequest.get(d.requestId);
   // Debug mode sends the same request on again with a mark: update it, never count it twice.
@@ -62,7 +68,8 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
   let read;
   try { read = parseHit(d.url, sent, !!d.requestBody?.formData, own); }
   catch (e) { read = [{ tool: isHit(d.url, own), id: '', ids: [], event: 'Hit that could not be read', unread: true, page: {}, details: { Reason: e.message }, vars: {}, context: {}, items: [], user: {}, visit: {}, sentAs: {}, raw: [['address', d.url], ['body', sent]] }]; }
-  const got = read.map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, host: new URL(d.url).hostname, seenOn: page.url, t: d.timeStamp, load, state: 'waiting' }));
+  const got = read.map(h => ({ ...h, url: d.url, body: sent, n: next++, at: d.timeStamp - start, since: opened ? Math.max(0, d.timeStamp - opened) : null, host: new URL(d.url).hostname, seenOn: page.url, t: d.timeStamp, load, state: 'waiting', req: d.requestId, form: !!d.requestBody?.formData }));
+  got.forEach(readTests);
   if (newPage && got.length) { got[0].first = hits.length > 0; newPage = false; }
   byRequest.set(d.requestId, got);
   got.forEach(h => h.tool === 'Adobe' ? h.ids.forEach(x => ids.aa.add(x)) : /^Google/.test(h.tool) && addId(h.id));
@@ -72,15 +79,32 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
   trim();
   later();
 }, { urls: ['http://*/*', 'https://*/*'] }, ['requestBody']);
-const finish = (d, state, status) => { const g = byRequest.get(d.requestId); if (g) { g.forEach(h => { h.state = state; h.status = status; }); byRequest.delete(d.requestId); later(); } };
+// Tests the page or a message names. `at` is fixed first: a body that is unpacked slowly still belongs to its own page.
+const bodyOf = async d => isPacked(d) ? new Response(new Blob(d.requestBody.raw.map(p => p.bytes)).stream().pipeThrough(new DecompressionStream('gzip'))).text() : text(d);
+const here = (n, t) => ({ load, t: t || Date.now(), page: page.url, n });
+function addTests(list, at) { if (saved) return; let any = false; for (const t of list) any = note(tests, t, at) || any; if (any) later(); }
+function readTests(h) { addTests(fromHit(h), { load: h.load, t: h.t, page: h.page['Page address'] || h.seenOn, n: h.n }); }
+let asking = false;
+async function askPage() {
+  if (tab == null || !page.ok || page.gone || saved || asking) return;
+  asking = true; const turn = layerTurn, at = here();
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: pageTests });
+    if (turn !== layerTurn || saved || !r?.result) return;
+    for (const u of r.result.scripts) { const p = productOf(u); if (p && !products.has(p)) { products.add(p); later(); } }
+    addTests(r.result.tests, at);
+  } catch { /* the page is changing or closed */ } finally { asking = false; }
+}
+const finish = (d, state, status) => { const g = byRequest.get(d.requestId); if (g) { g.forEach(h => { h.state = state; h.status = status; h.took = d.timeStamp - h.t; }); byRequest.delete(d.requestId); later(); } };
 chrome.webRequest.onCompleted.addListener(d => finish(d, d.statusCode < 400 ? 'sent' : 'unsure', d.statusCode), { urls: ['http://*/*', 'https://*/*'] });
 chrome.webRequest.onErrorOccurred.addListener(d => finish(d, /BLOCKED/.test(d.error) ? 'blocked' : 'unsure', ''), { urls: ['http://*/*', 'https://*/*'] });
 
 chrome.webNavigation.onCommitted.addListener(d => {
   if (d.frameId !== 0) return;
   if (d.tabId !== tab) return follow();
+  if (saved) { saved.moved = d.timeStamp; return; }
   if (!st.keep) clear();
-  newPage = true; load++; layerKnown = {}; layerTurn++;
+  newPage = true; load++; opened = d.timeStamp; layerKnown = {}; layerTurn++; products = new Set();
   ids = noIds();
   readTab();
 });
@@ -89,42 +113,44 @@ chrome.tabs.onUpdated.addListener((id, c) => { if (id === tab && (c.title || c.u
 chrome.tabs.onRemoved.addListener(id => { if (id === tab) { page.gone = true; draw(); } });
 
 async function readTab() {
+  if (saved) return;
   const t0 = tab;
   try {
     const t = await chrome.tabs.get(t0);
-    if (t0 !== tab) return;
+    if (t0 !== tab || saved) return;
     page = { title: t.title || '', url: t.url || '', ok: /^https?:/.test(t.url || ''), gone: false };
   } catch { page.gone = true; }
   later();
   if (!page.ok || page.gone) return;
+  askPage();
   try {
     const [r] = await chrome.scripting.executeScript({
       target: { tabId: t0 }, world: 'MAIN',
       func: () => ({ dtm: [window._satellite?.property?.name || [...document.scripts].map(s => s.src.match(/assets\.adobedtm\.com\/.*\/((?:launch|satelliteLib)-[^/?]+?)(?:\.min)?\.js/)?.[1]).find(Boolean)].filter(Boolean).map(String), ids: [...Object.keys(window.google_tag_manager || {}), ...[...document.scripts].map(s => { try { const u = new URL(s.src); return /\/(gtm|gtag\/js|js)(\.js)?$/.test(u.pathname) ? u.searchParams.get('id') : ''; } catch { return ''; } })].filter(x => /^(GTM|G|AW)-/.test(x || '')) })
     });
-    if (t0 === tab && r?.result) { r.result.ids.forEach(addId); r.result.dtm.forEach(x => ids.dtm.add(x)); later(); }
+    if (t0 === tab && !saved && r?.result) { r.result.ids.forEach(addId); r.result.dtm.forEach(x => ids.dtm.add(x)); later(); }
   } catch { page.ok = false; later(); }
 }
 
 // Read passively: at every hit and once a second. What a hit brings to light was there before that hit.
 async function readLayer(hitTime) {
-  if (tab == null || !page.ok || page.gone || reading) return;
+  if (tab == null || !page.ok || page.gone || reading || saved) return;
   reading = true;
   const turn = layerTurn, now = hitTime ? hitTime - 1 : Date.now();
   try {
     const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: pageLayers, args: [Object.fromEntries(Object.entries(layerKnown).map(([k, v]) => [k, { size: v.size, last: v.last }]))] });
-    if (turn !== layerTurn || !r?.result) return;
+    if (turn !== layerTurn || saved || !r?.result) return;
     let any = false;
     for (const [src, x] of Object.entries(r.result)) {
       const old = layerKnown[src]; layerKnown[src] = x;
       const more = x.list ? added(old?.all || [], x.all) : x.all;
-      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); any = true; });
+      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); addTests(named(Array.isArray(value) && value[0] === 'event' ? value[2] : value), here()); any = true; });
     }
     if (layer.length > 1000) layer = layer.slice(-1000);
     if (any) later();
   } catch { /* the page is changing or closed */ } finally { reading = false; }
 }
-setInterval(() => readLayer(), 1000);
+setInterval(() => { readLayer(); askPage(); }, 1000);
 async function setDebug(on) {
   st.debug = on; st.msg = '';
   try {
@@ -139,11 +165,12 @@ async function setDebug(on) {
   } catch (e) { st.debug = false; st.msg = 'Debug mode could not be switched on: ' + e.message; }
   draw();
 }
-function clear() { hits = []; layer = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
+function clear() { tests = []; hits = []; layer = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
 async function connect(id, following) {
   if (id == null || id === tab) return;
+  if (saved) { if (following) return; leaveVisit(); }
   const debug = st.debug;
-  tab = id; load++; ids = noIds(); layerKnown = {}; layerTurn++;
+  tab = id; products = new Set(); load++; opened = 0; ids = noIds(); layerKnown = {}; layerTurn++;
   // Glancing at another tab must not lose the list; clicking the icon on another tab starts a fresh one.
   if (following && st.keep) newPage = true;
   else { clear(); st.hide.clear(); st.q = ''; st.tool = 'All'; st.prop = ''; }
@@ -153,7 +180,7 @@ async function connect(id, following) {
 }
 // Unlocked: go to the web page the person is looking at. Chrome's own pages and this window are passed over.
 async function follow() {
-  if (st.lock) return;
+  if (st.lock || saved) return;
   try {
     const w = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
     const t = w.tabs?.find(y => y.active);
@@ -175,9 +202,9 @@ const kv = (o, as) => `<div class="kv">${Object.entries(o).map(([k, v]) => `<spa
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
 const list = s => [...s].join(', ') || 'None found';
-const none = () => page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the TagWeft icon on its tab.</p></div>`
+const none = () => saved ? '<div class="empty"><b>This visit has no hits</b><p>It was saved before any hit was seen.</p></div>' : page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the TagWeft icon on its tab.</p></div>`
   : !page.ok ? `<div class="empty"><b>Chrome does not let tools look at this page</b><p>Go to a website in that tab, or click the TagWeft icon on another tab.</p></div>`
-  : `<div class="empty"><b>No hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><button class="btn" data-do="reload">Reload the page</button></div>`;
+  : `<div class="empty"><b>No hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><span class="row"><button class="btn" data-do="reload">Reload the page</button><button class="btn" data-do="openvisit">Open a saved visit</button></span></div>`;
 // All means all analytics; ad pixels have a place of their own, unless there is nothing else
 const onlyAds = () => hits.length > 0 && hits.every(h => h.ad);
 const inTool = h => st.tool === 'All' ? !h.ad || onlyAds() : st.tool === 'Ads' ? h.ad : h.tool === st.tool;
@@ -198,8 +225,8 @@ const VIEW = {
     ${hits.length ? `<div class="two"><div class="card"><h2>Events on this visit</h2>${kv(ev)}</div><div class="card"><h2>Checks <span class="tag ${wrong.length ? 'bad' : ''}">${wrong.length ? wrong.length + ' to look at' : 'Nothing found'}</span></h2><div class="kv" style="grid-template-columns:1fr">${wrong.slice(0, 8).map(f => `<div>${esc(f.title)}</div>`).join('') || '<div>No problems in the hits so far.</div>'}${wrong.length > 8 ? `<span>and ${wrong.length - 8} more</span>` : ''}</div></div></div>` : none()}`;
   },
   network() {
-    const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
-    const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length ? '' : 'disabled'}>Clear</button><button class="btn" data-do="save" aria-haspopup="true">Download ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
+    const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), late = new Set(wrong.filter(f => f.late).map(f => f.n)), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
+    const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length && !saved ? '' : 'disabled'}>Clear</button><button class="btn" data-do="save" aria-haspopup="true">Save or open ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button><hr><button data-do="savevisit" ${hits.length ? '' : 'disabled'}><b>Save this visit</b>To open in TagWeft later, or send to a colleague</button><button data-do="openvisit"><b>Open a saved visit</b>See it just as it was</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
     const both = new Set(vis.map(h => h.tool)).size > 1, many = Object.keys(perId(vis)).length > 1;
     if (!hits.length) return bar + none();
     if (!vis.length) return bar + tools(both) + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events, or choose another property.</p></div>';
@@ -209,10 +236,18 @@ const VIEW = {
     const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–') : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
+      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–') : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
-    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${(y.at / 1000).toFixed(1)} s</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+    return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}
+Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+  },
+  tests() {
+    const all = overall(tests, saved ? Math.max(0, ...tests.map(t => t.load)) : load), run = all.filter(t => !t.flag), flags = all.filter(t => t.flag), quiet = [...products].filter(p => !all.some(t => t.p && (t.p === p || t.p.startsWith(p + ' ')))).sort();
+    const row = t => `<div class="ex"><div><b ${cp(testName(t))}>${esc(testName(t))}</b>${t.name && t.id ? `<small>ID <span ${cp(t.id)}>${esc(t.id)}</span></small>` : ''}</div><div><b ${cp(version(t))}>${esc(version(t))}</b>${t.vname && t.vid && !t.held ? `<small>ID <span ${cp(t.vid)}>${esc(t.vid)}</span></small>` : ''}${t.was ? `<small class="chg">Changed, it was ${esc(t.was)}</small>` : ''}</div><div>${esc(t.p || t.by || 'Not named')}${t.p ? '' : '<small>Named by the page or a hit</small>'}</div><div><span class="tag ${t.now ? '' : 'no'}">${t.now ? 'On this page' : 'Earlier page'}</span>${t.n && hits.some(h => h.n === t.n) ? `<small><button class="lnk" data-n="${t.n}">hit ${t.n}</button></small>` : ''}</div></div>`;
+    const box = (title, l) => `<div class="card"><h2>${title}</h2><div class="ex exh"><span>Test</span><span>Version shown</span><span>Product</span><span>Seen</span></div>${l.map(row).join('')}</div>`;
+    const TIP = { Monetate: 'In Monetate, a custom third-party report can hand the list to the page. It needs this line: <code>window.monetate.campaigns = campaigns;</code>', 'Adobe Target': 'In Adobe Target, switch on the response tokens for activity and experience names, and let the page keep them in <code>ttMETA</code>.' };
+    return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>No tests seen ${hits.length ? 'on these pages' : 'yet'}</b><p>${quiet.length ? 'A testing product is here, but it does not say which version is shown. See below.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'Either no test is running for this visitor, or the product does not tell the page.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span></div>`;
   },
   layer() {
     const q = st.lq.trim().toLowerCase();
@@ -255,14 +290,15 @@ const VIEW = {
   }
 };
 const idPick = () => { const c = perId(hits.filter(inTool)), k = Object.keys(c); return k.length > 1 ? `<select id="prop" aria-label="Property"><option value="">All properties (${k.length})</option>${k.map(x => `<option ${x === st.prop ? 'selected' : ''} value="${esc(x)}">${esc(x)} (${c[x]})</option>`).join('')}</select>` : ''; };
-const tools = () => { const l = [...new Set(hits.filter(h => !h.ad).map(h => h.tool))].sort((a, b) => (b === 'Google') - (a === 'Google') || (b === 'Adobe') - (a === 'Adobe') || a.localeCompare(b)), ads = hits.filter(h => h.ad).length, k = ['All', ...(l.length > 1 ? l : []), ...(ads && l.length ? ['Ads'] : [])]; return `<div class="hint">${k.length > 1 ? `<div class="seg">${k.map(t => `<button data-tool="${esc(t)}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t === 'All' && ads ? 'Analytics' : t === 'Ads' ? `Ads (${ads})` : esc(t)}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any name or value to copy it. Click a hit's name to open it.</span></div>`; };
+const tools = () => { const l = [...new Set(hits.filter(h => !h.ad).map(h => h.tool))].sort((a, b) => (b === 'Google') - (a === 'Google') || (b === 'Adobe') - (a === 'Adobe') || a.localeCompare(b)), ads = hits.filter(h => h.ad).length, k = ['All', ...(l.length > 1 ? l : []), ...(ads && l.length ? ['Ads'] : [])]; return `<div class="hint">${k.length > 1 ? `<div class="seg">${k.map(t => `<button data-tool="${esc(t)}" class="${st.tool === t ? 'on' : ''}" aria-pressed="${st.tool === t}">${t === 'All' && ads ? 'Analytics' : t === 'Ads' ? `Ads (${ads})` : esc(t)}</button>`).join('')}</div>` : ''}${idPick()}<span>Click any name or value to copy it. Click a hit's name to open it. Arrow keys move from hit to hit.</span></div>`; };
 let toastEnd;
+const say = t => { const o = $('#toast'); o.textContent = t; o.classList.add('on'); clearTimeout(toastEnd); toastEnd = setTimeout(() => o.classList.remove('on'), t.length > 30 ? 4500 : 2200); };
 async function copy(textToCopy, said) {
   try { await navigator.clipboard.writeText(textToCopy); } catch { said = 'Chrome did not allow copying'; }
   const t = $('#toast'); t.textContent = said; t.classList.add('on');
   clearTimeout(toastEnd); toastEnd = setTimeout(() => t.classList.remove('on'), 1800);
 }
-const sw = (id, label, on, tip) => `<button class="sw" role="switch" aria-checked="${on}" data-do="${id}" title="${tip}">${label} <i></i></button>`;
+const sw = (id, label, on, tip) => `<button class="sw" role="switch" aria-checked="${on}" data-do="${id}" ${saved ? 'disabled' : ''} title="${tip}">${label} <i></i></button>`;
 const planFaults = () => (verdict?.events || []).flatMap(e => e.wrong.flatMap(w => w.ns.map(n => ({ n, level: 'bad', title: 'Tag plan: ' + saysWrong(w), why: w.row.note || `From your plan, ${e.event}.` }))));
 async function openPlan(f) {
   try {
@@ -276,15 +312,17 @@ function draw() {
   wrong = check(hits);
   verdict = plan && judge(plan, hits);
   // Keep the place, the search box and an opened raw list while new hits come in
+  for (const h of hits) h.tests = Object.fromEntries(tests.filter(t => t.load === h.load && !t.flag).map(t => [(t.p || t.by ? (t.p || t.by) + ': ' : '') + testName(t), version(t)]));
+  const nTests = new Set(tests.filter(t => !t.flag).map(t => `${t.p}|${t.id || t.name}`)).size;
   const g = $('.grid'), s = $('.side'), pos = [g?.scrollLeft, g?.scrollTop, s?.scrollTop, $('main').scrollTop], end = g && g.scrollLeft + g.clientWidth >= g.scrollWidth - 4;
   const raw = $('.side details')?.open, was = $('.side')?.dataset.n, a = document.activeElement, caret = a?.id === 'q' || a?.id === 'lq' ? [a.id, a.selectionStart, a.selectionEnd] : null, popTop = $('.pop')?.scrollTop;
   let host = ''; try { host = new URL(page.url).hostname; } catch { /* no page yet */ }
-  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${page.gone || !page.ok ? 'off' : ''}"></span>${page.gone ? 'Tab closed' : page.ok ? `${st.lock ? 'Locked to' : 'Following'} ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('lock', `<svg class="pad" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="${st.lock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}"/></svg>Lock to tab`, st.lock, st.lock ? 'Stays on this tab. Switch off to follow the tab you are looking at' : 'Follows the tab you are looking at. Switch on to stay on this one')}${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Google only: mark hits from this tab so they show in DebugView')}`;
+  $('header').innerHTML = `<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#0b6b63" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16.2 16.2 21 21M7.5 12.5v-1.5M10.5 12.5V8M13.5 12.5V9.7"/></svg>TagWeft</div><div class="page" title="${esc(page.url)}"><span class="dot ${saved || page.gone || !page.ok ? 'off' : ''}"></span>${saved ? `Saved visit: ${esc(host || 'no address')}${page.title ? ', ' + esc(page.title) : ''}` : page.gone ? 'Tab closed' : page.ok ? `${st.lock ? 'Locked to' : 'Following'} ${esc(host)}${page.title ? ', ' + esc(page.title) : ''}` : 'Not connected'}</div>${sw('lock', `<svg class="pad" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="${st.lock ? 'M5 7V5a3 3 0 0 1 6 0v2' : 'M5 7V5a3 3 0 0 1 5.8-1'}"/></svg>Lock to tab`, st.lock, st.lock ? 'Stays on this tab. Switch off to follow the tab you are looking at' : 'Follows the tab you are looking at. Switch on to stay on this one')}${sw('keep', 'Keep hits', st.keep, 'Keep the hits when the page changes')}${sw('debug', 'Debug mode', st.debug, 'Google only: mark hits from this tab so they show in DebugView')}`;
   const b = (v, l, c = '') => `<button data-v="${v}" class="${st.view === v ? 'on' : ''}">${l}${c}</button>`;
-  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('layer', 'Data layer', layer.length ? `<b>${layer.length}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}${b('plan', 'Tag plan', verdict?.events.some(e => e.wrong.length) ? `<b class="r">${verdict.events.filter(e => e.wrong.length).length}</b>` : '')}<footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://github.com/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a></footer>`;
+  $('nav').innerHTML = `${b('summary', 'Summary')}<h4>Tools</h4>${b('network', 'Network', hits.length ? `<b>${hits.length}</b>` : '')}${b('layer', 'Data layer', layer.length ? `<b>${layer.length}</b>` : '')}${b('tests', 'Experiments', nTests ? `<b>${nTests}</b>` : '')}${b('checks', 'Checks', wrong.length ? `<b class="r">${wrong.length}</b>` : '')}${b('plan', 'Tag plan', verdict?.events.some(e => e.wrong.length) ? `<b class="r">${verdict.events.filter(e => e.wrong.length).length}</b>` : '')}<button class="how" data-do="guide">How to read this</button><footer>TagWeft ${esc(APP.version)}<br>Created by <a href="https://www.linkedin.com/in/deoremeghan" target="_blank" rel="noreferrer">${esc(APP.author)}</a><br><a href="https://github.com/deoremeghan/Tagweft/blob/main/PRIVACY.md" target="_blank" rel="noreferrer">Privacy</a></footer>`;
   let view;
   try { view = VIEW[st.view](); } catch (e) { view = `<div class="empty"><b>This page could not be shown</b><p>${esc(e.message)}</p><p>Send a picture of this to the maker of TagWeft. Clear on the Network page often helps.</p></div>`; }
-  $('main').innerHTML = (ready ? `<div class="note upd"><span>TagWeft ${esc(ready)} is ready. The window closes and opens again on this tab${hits.length ? ', and the list starts empty' : ''}.</span><button class="btn" data-do="update">Update now</button></div>` : '') + (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + view;
+  $('main').innerHTML = (saved ? `<div class="note upd"><span>You are looking at a saved visit${saved.at ? ' from ' + esc(new Date(saved.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })) : ''}${saved.hidden ? ', with email addresses hidden' : ''}${saved.skipped ? `. ${saved.skipped} could not be read` : ''}. Live hits are paused.</span><button class="btn" data-do="leavevisit">Back to live</button></div>` : '') + (ready && !saved ? `<div class="note upd"><span>TagWeft ${esc(ready)} is ready. The window closes and opens again on this tab${hits.length ? ', and the list starts empty' : ''}.</span><button class="btn" data-do="update">Update now</button></div>` : '') + (st.msg ? `<div class="note">${esc(st.msg)}</div>` : '') + view;
   const g2 = $('.grid'), s2 = $('.side');
   if (s2) { s2.dataset.n = st.sel; if (was === String(st.sel)) { s2.scrollTop = pos[2] || 0; s2.querySelector('details').open = !!raw; } }
   if (g2 && g) { g2.scrollLeft = end && st.sel == null ? 1e7 : pos[0]; g2.scrollTop = pos[1]; } else if (g2 && st.sel == null) g2.scrollLeft = 1e7;
@@ -298,6 +336,22 @@ function show(n) {
   draw();
   const th = $(`th[data-n="${n}"]`), g = $('.grid');
   if (th && g && (th.offsetLeft - g.scrollLeft < 172 || th.offsetLeft + th.offsetWidth > g.scrollLeft + g.clientWidth)) g.scrollLeft = th.offsetLeft - 180;
+}
+// Arrow keys: left and right go hit by hit, up and down move the rows. With a hit open, left and right open the one beside it.
+function keys(e) {
+  const g = $('.grid'), box = g || $('main'), k = e.key, page = box.clientHeight - 80;
+  const down = { ArrowDown: 70, ArrowUp: -70, PageDown: page, PageUp: -page }[k];
+  if (down) { e.preventDefault(); box.scrollTop += down; return; }
+  if (!g) { if (k === 'Home' || k === 'End') { e.preventDefault(); box.scrollTop = k === 'Home' ? 0 : 1e7; } return; }
+  const cols = [...g.querySelectorAll('th[data-n]')]; if (!cols.length) return;
+  e.preventDefault();
+  if (st.sel != null) {
+    const i = cols.findIndex(c => +c.dataset.n === st.sel), to = k === 'Home' ? 0 : k === 'End' ? cols.length - 1 : Math.min(cols.length - 1, Math.max(0, i + (k === 'ArrowRight' ? 1 : -1)));
+    if (to !== i) show(+cols[to].dataset.n);
+    return;
+  }
+  const at = c => c.offsetLeft - cols[0].offsetLeft, x = g.scrollLeft;
+  g.scrollLeft = k === 'Home' ? 0 : k === 'End' ? 1e7 : k === 'ArrowRight' ? at(cols.find(c => at(c) > x + 2) || cols.at(-1)) : at(cols.findLast(c => at(c) < x - 2) || cols[0]);
 }
 function save(blob, ext, what = '') {
   let host = 'hits'; try { host = new URL(page.url).hostname; } catch { /* keep */ }
@@ -336,6 +390,30 @@ $('#oform').onsubmit = e => {
   own.push({ name, match }); keepOwn(); $('#oform').reset(); listOwn(`${name} is added. Reload the website to see its hits.`);
 };
 $('#olist').onclick = e => { const b = e.target.closest('[data-drop]'); if (b) { own.splice(+b.dataset.drop, 1); keepOwn(); listOwn(); } };
+// A saved visit takes the place of the live list. The live list waits untouched, and comes back after.
+$('#visit').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    if (f.size > 6e7) throw new Error('This file is too large.');
+    const v = openVisit(await f.text());
+    if (st.debug) await setDebug(false);
+    const live = saved?.live || { hits, layer, tests, products, ids, page, next, start, dropped, layerId, load, opened, newPage, st: { sel: st.sel, hide: st.hide, tool: st.tool, prop: st.prop, q: st.q, lq: st.lq } }, moved = saved?.moved;
+    saved = { live, moved, at: v.savedAt, hidden: v.hiddenEmails, skipped: v.skipped };
+    ({ hits, layer, tests, products, ids, page, next } = v); dropped = false;
+    Object.assign(st, { sel: null, hide: new Set(), tool: 'All', prop: '', q: '', lq: '', view: 'network' }); st.open.clear(); draw();
+  } catch (x) { say(x.message); }
+};
+function leaveVisit() {
+  if (!saved) return;
+  const { live, moved } = saved; saved = null;
+  ({ hits, layer, tests, products, ids, page, next, start, dropped, layerId, load, opened, newPage } = live); Object.assign(st, live.st); st.open.clear();
+  if (moved) { if (!st.keep) clear(); newPage = true; load++; opened = moved; layerKnown = {}; layerTurn++; ids = noIds(); products = new Set(); }
+  readTab();
+}
+$('#vclose').onclick = () => $('#keepv').close();
+$('#vsave').onclick = () => { const v = { hits, layer, tests, page, load, own, version: APP.version, products: [...products], ids: Object.fromEntries(Object.entries(ids).map(([k, x]) => [k, [...x]])) }; save(new Blob([pack(v, $('#vmail').checked)], { type: 'application/json' }), 'json', 'visit'); $('#keepv').close(); say('Visit saved'); };
+$('#gclose').onclick = () => $('#guide').close();
+$('#guide').onclick = e => { if (e.target.id === 'guide') e.target.close(); };
 $('#oclose').onclick = () => $('#own').close();
 const said = t => { $('#rsaid').textContent = t; };
 $('#rcopy').onclick = async () => { try { await navigator.clipboard.writeText($('#rtext').value); said('Text copied. Paste it in the ticket.'); } catch { said('Chrome did not allow copying.'); } };
@@ -345,7 +423,6 @@ $('#rclose').onclick = () => $('#report').close();
 async function picture(toClipboard) {
   st.pop = ''; draw(); $('#toast').classList.remove('on');
   await new Promise(r => setTimeout(r, 250));
-  const say = t => { const o = $('#toast'); o.textContent = t; o.classList.add('on'); setTimeout(() => o.classList.remove('on'), 2200); };
   try {
     const w = await chrome.windows.getCurrent(), blob = await (await fetch(await chrome.tabs.captureVisibleTab(w.id, { format: 'png' }))).blob();
     if (toClipboard) await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); else save(blob, 'png');
@@ -354,9 +431,9 @@ async function picture(toClipboard) {
 }
 function excel() {
   const vis = shown();
-  const rows = [['Group', 'Detail', ...vis.map(h => `${h.n}. ${h.event}`)], ['', 'Seconds since first hit', ...vis.map(h => (h.at / 1000).toFixed(1))], ...table(vis).map(([g, k, v]) => [g, k, ...v])];
+  const rows = [['Group', 'Detail', ...vis.map(h => `${h.n}. ${h.event}`)], ['', 'Seconds since first hit', ...vis.map(h => (h.at / 1000).toFixed(1))], ...table(vis).filter(([g, k]) => !(g === 'Timing' && k === 'Since first hit')).map(([g, k, v]) => [g, k, ...v])];
   const f = wrong.filter(y => vis.some(h => h.n === y.n));
-  const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }, ...(layer.length ? [{ name: 'Data layer', rows: [['Before hit', 'From', 'Entry', 'Name', 'Value'], ...layer.slice(-300).flatMap(x => { const h = hits.find(y => y.t > x.t); return Object.entries(flatten(x.value)).slice(0, 300).map(([k, v]) => [h ? h.n : '', x.src, x.title, k, v]); })], widths: [10, 18, 30, 40, 60] }] : [])]);
+  const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }, ...(tests.length ? [{ name: 'Experiments', rows: [['Product', 'Test', 'Test ID', 'Version', 'Version ID', 'Kind', 'Page'], ...tests.map(t => [t.p || t.by || '', testName(t), t.id, version(t), t.vid, t.flag ? 'Flag' : 'Test', t.page])], widths: [20, 36, 20, 28, 20, 8, 50] }] : []), ...(layer.length ? [{ name: 'Data layer', rows: [['Before hit', 'From', 'Entry', 'Name', 'Value'], ...layer.slice(-300).flatMap(x => { const h = hits.find(y => y.t > x.t); return Object.entries(flatten(x.value)).slice(0, 300).map(([k, v]) => [h ? h.n : '', x.src, x.title, k, v]); })], widths: [10, 18, 30, 40, 60] }] : [])]);
   save(file, 'xlsx');
 }
 document.addEventListener('click', e => {
@@ -383,6 +460,10 @@ document.addEventListener('click', e => {
   else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown())], { type: 'text/csv' }), 'csv'); }
   else if (d === 'load') $('#file').click();
   else if (d === 'update') update();
+  else if (d === 'openvisit') { st.pop = ''; draw(); $('#visit').click(); }
+  else if (d === 'savevisit') { st.pop = ''; draw(); $('#vmail').checked = true; $('#keepv').showModal(); }
+  else if (d === 'leavevisit') { leaveVisit(); draw(); }
+  else if (d === 'guide') { $('#guide').showModal(); $('#guide').scrollTop = 0; }
   else if (d === 'tools') { listOwn(); $('#own').showModal(); }
   else if (d === 'example') save(example(), 'xlsx', 'example tag plan');
   else if (d === 'from') save(planFrom(hits), 'xlsx', 'tag plan');
@@ -394,8 +475,9 @@ document.addEventListener('click', e => {
   else if (n) show(+n.dataset.n);
 });
 document.addEventListener('keydown', e => {
-  if ($('#report').open || $('#own').open) return;
+  if ($('dialog[open]')) return;
   if (e.key === 'Enter' && e.target.matches('th[data-n]')) show(+e.target.dataset.n);
+  if (/^(Arrow|Page|Home$|End$)/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.target.matches('input, select, textarea')) return keys(e);
   if (e.key === 'Escape') { if (st.pop) st.pop = ''; else st.sel = null; draw(); }
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { st.q = e.target.value; draw(); } if (e.target.id === 'lq') { st.lq = e.target.value; draw(); } });
@@ -424,11 +506,11 @@ setInterval(async () => {
 
 /* ---------- Start ---------- */
 chrome.storage.session.onChanged.addListener(c => { if (c.tab?.newValue != null) connect(c.tab.newValue); });
-const saved = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen']);
-if (saved.reopen) { if (saved.reopen.view in VIEW) st.view = saved.reopen.view; chrome.storage.local.remove('reopen'); }
-if (Array.isArray(saved.own)) own = saved.own;
-if (saved.plan) try { plan = readPlan(saved.plan.rows); planName = saved.plan.name; } catch { /* an unusable plan is left out */ }
-if (saved.keep === false) st.keep = false;
-if (saved.lock === false) st.lock = false;
+const stored = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen']);
+if (stored.reopen) { if (stored.reopen.view in VIEW) st.view = stored.reopen.view; chrome.storage.local.remove('reopen'); }
+if (Array.isArray(stored.own)) own = stored.own;
+if (stored.plan) try { plan = readPlan(stored.plan.rows); planName = stored.plan.name; } catch { /* an unusable plan is left out */ }
+if (stored.keep === false) st.keep = false;
+if (stored.lock === false) st.lock = false;
 draw();
 await connect((await chrome.storage.session.get('tab')).tab);

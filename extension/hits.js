@@ -48,6 +48,8 @@ export function parseHit(url, body = '', sorted = false, own = []) {
   return out;
 }
 
+// A page view that leaves this long after the page opened is called late
+export const LATE = 3000;
 const MONEY = ['value', 'currency'];
 const NEEDS = { purchase: ['transaction_id', ...MONEY], refund: ['transaction_id', ...MONEY], add_to_cart: MONEY, remove_from_cart: MONEY, view_cart: MONEY, view_item: MONEY, begin_checkout: MONEY, add_shipping_info: MONEY, add_payment_info: MONEY, add_to_wishlist: MONEY };
 const PRODUCTS = new Set(['purchase', 'add_to_cart', 'remove_from_cart', 'view_cart', 'view_item', 'view_item_list', 'select_item', 'begin_checkout', 'add_shipping_info', 'add_payment_info', 'add_to_wishlist']);
@@ -58,7 +60,7 @@ const plain = v => { try { return decodeURIComponent(v); } catch { return v; } }
 const same = h => JSON.stringify([h.details, h.items, h.page, h.vars, h.context]);
 
 export function check(hits) {
-  const out = [], seen = new Map(), orders = new Map(), views = new Map();
+  const out = [], seen = new Map(), orders = new Map(), views = new Map(), opened = new Set();
   for (const h of hits) {
     if (h.first) views.clear();   // a new page load
     const add = (level, title, why) => out.push({ level, title, why, n: h.n });
@@ -83,6 +85,11 @@ export function check(hits) {
     const key = `${h.id}|${h.event}|${same(h)}`, before = seen.get(key);
     if (order && orders.has(order)) add('bad', `Order ${h.details.transaction_id || h.details.purchaseID} was sent twice`, `The same order is in hit ${orders.get(order)}.`);
     else if (before && h.at - before.at < 1000) add('warn', `${h.event} was sent twice`, h.at - before.at < 1 ? `Same details as hit ${before.n}, sent together.` : `Same details as hit ${before.n}, ${Math.round(h.at - before.at)} ms apart.`);
+    // Only the first page view of a page can be late; later ones come from moving around inside it
+    if (/^page[_ ]view$/i.test(h.event) && h.since != null && !opened.has(`${h.load}|${h.tool}|${h.id}`)) {
+      opened.add(`${h.load}|${h.tool}|${h.id}`);
+      if (h.since >= LATE) { add('warn', 'The page view was sent late', `It left ${secs(h.since)} after the page opened. Visitors who leave before that are not counted. This can be normal if the site waits for cookie consent.`); out.at(-1).late = true; }
+    }
     if (/^page[_ ]view$/i.test(h.event) && h.page['Page address']) {
       const last = views.get(h.tool + h.id);
       if (last && last.page['Page address'] === h.page['Page address'] && same(last) !== same(h)) add('warn', 'One page view was sent twice', `Hit ${last.n} is also a page view of this page, with other details. The page may be counted twice.${h.tool === 'Google' ? ' Often one comes from the website and one from Enhanced measurement in Google Analytics.' : ''}`);
@@ -95,7 +102,11 @@ export function check(hits) {
 }
 
 const products = h => Object.assign({}, ...h.items.map((it, i) => Object.fromEntries(Object.entries(it).map(([k, v]) => [h.items.length > 1 ? `${i + 1}. ${k}` : k, v]))));
-export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['eVars and props', h => h.vars], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Sending', h => ({ Tool: fullName(h.tool) + (h.sdk ? ' (Web SDK)' : ''), ...(h.id ? { [h.sdk ? 'Datastream' : idName(h.tool)]: h.id } : {}), 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
+const secs = ms => `${(ms / 1000).toFixed(1)} s`;
+// The time on the clock when the hit left the page, such as 10:15:32
+export const clock = (t, ms) => { const d = new Date(t), p = (n, l = 2) => String(n).padStart(l, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${ms ? '.' + p(d.getMilliseconds(), 3) : ''}`; };
+const timing = h => h.t ? { 'Captured at': clock(h.t, true), ...(h.since == null ? {} : { 'After page opened': secs(h.since) }), 'Since first hit': secs(h.at), ...(h.took == null ? {} : { 'Answer took': `${Math.round(h.took)} ms` }) } : {};
+export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['eVars and props', h => h.vars], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Experiments', h => h.tests || {}], ['Timing', timing], ['Sending', h => ({ Tool: fullName(h.tool) + (h.sdk ? ' (Web SDK)' : ''), ...(h.id ? { [h.sdk ? 'Datastream' : idName(h.tool)]: h.id } : {}), 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
 // Rows for the table and for Excel: [group, name, values per hit]
 export function table(hits) {
   const rows = [];
@@ -113,19 +124,21 @@ export const asSent = h => h.url + (h.body ? '\n\n' + h.body : '');
 // CSV with one row per hit, ready to filter or pivot. Text that a spreadsheet could run as a formula gets a ' in front.
 export function asCsv(hits) {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const cols = table(hits).filter(([, k]) => k !== 'Tool');
+  const cols = table(hits).filter(([g, k]) => k !== 'Tool' && !(g === 'Timing' && k === 'Since first hit'));
   return '\ufeff' + [['Hit', 'Tool', 'Event', 'Seconds since first hit', ...cols.map(c => c[1])], ...hits.map((h, i) => [h.n, h.tool, h.event, (h.at / 1000).toFixed(1), ...cols.map(c => c[2][i])])].map(r => r.map(cell).join(',')).join('\r\n');
 }
 
 // Everything a developer needs to look into a problem, as plain text. Email addresses are left out on purpose.
 const hide = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), '(email hidden)').replace(/[\w.+-]{1,64}%(?:25)*40[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/gi, '(email hidden)');
+// For a file to share: the address is gone, but it is still clear that one was there
+export const maskMail = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), 'hidden@example.invalid').replace(/[\w.+-]{1,64}%(?:25)*40[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/gi, 'hidden%40example.invalid');
 export function report(h, faults, when, browser, layer) {
   const l = [], line = (k, v) => v && l.push(`${k}: ${v}`);
   l.push(faults.length ? 'PROBLEM' : 'HIT TO LOOK AT');
   for (const f of faults) l.push(`- ${f.title}. ${f.why}`);
-  l.push('', 'WHERE'); line('Page', h.page['Page address'] || h.seenOn); line('Page name', h.page['Page name'] || h.page['Page title']); line('Time', when); line('Browser', browser);
+  l.push('', 'WHERE'); line('Page', h.page['Page address'] || h.seenOn); line('Page name', h.page['Page name'] || h.page['Page title']); line('Time', when); line('Sent after the page opened', h.since == null ? '' : secs(h.since)); line('Browser', browser);
   l.push('', 'HIT'); line('Event', h.event); line('Tool', fullName(h.tool)); line('Sent to', h.id ? `${h.id} (${h.host})` : h.host);
-  for (const [g, get] of GROUPS) if (!['Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(k, v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
+  for (const [g, get] of GROUPS) if (!['Timing', 'Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(k, v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
   if (layer) l.push('', 'LAST IN THE DATA LAYER BEFORE THIS HIT', layer.length > 3000 ? layer.slice(0, 3000) + '…' : layer);
   return hide(l.join('\n'));
 }
