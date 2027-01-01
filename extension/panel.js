@@ -221,17 +221,33 @@ const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
 const canon = k => { let m; return (m = /^(?:v|eVar)([1-9]\d{0,2})$/.exec(k)) ? 'eVar' + m[1] : (m = /^(?:c|prop)([1-9]\d?)$/.exec(k)) ? 'prop' + m[1] : (m = /^(?:l|list)([1-3])$/.exec(k)) ? 'list' + m[1] : (m = /^(?:h|hier)([1-5])$/.exec(k)) ? 'hier' + m[1] : k; };
 const VARRE = /^(?:eVar\d|prop\d|list\d|hier\d)/;
 const vName = k => names[canon(k)] || '';
-// A best guess when no name is loaded: the variable carries the same value as a standard field on the same hit
-function guessVar(h, k) {
+// Tier 1: the variable holds the same value as a standard field on the same hit, so it is probably that field
+function guessField(h, k) {
   if (!h || !VARRE.test(k)) return '';
   const v = h.vars?.[k]; if (v == null || v === '') return '';
-  const std = [['Page name', h.page['Page name']], ['Page address', h.page['Page address']], ['Site section', h.page['Site section']], ['Page before', h.page['Page before']], ['Campaign', h.vars['Campaign (tracking code)']], ['Events', h.details.events]];
+  const std = [['Page name', h.page['Page name']], ['Page address', h.page['Page address']], ['Previous page', h.page['Page before']], ['Site section', h.page['Site section']], ['Page type', h.page['Page type']], ['Server', h.page.Server], ['Campaign', h.vars['Campaign (tracking code)']], ['Events', h.details.events], ['Currency', h.details.currency], ['Order ID', h.details.purchaseID || h.details.transactionID], ['Postcode', h.details.zip], ['Region', h.details.state]];
   for (const [n, val] of std) if (val != null && val !== '' && String(val) === String(v)) return n;
   for (const it of h.items || []) { if (it.Product && String(it.Product) === String(v)) return 'Product name'; if (it.Category && String(it.Category) === String(v)) return 'Product category'; }
   return '';
 }
-// For the side panel and exports: the loaded name, else a guess marked as such
-const varNote = (h, k) => vName(k) || (guessVar(h, k) ? 'looks like ' + guessVar(h, k) : '');
+// Tier 2: no field matches, but the shape of the value hints at what kind of thing it is
+const TOKENS = { plp: 'a page type (listing)', pdp: 'a page type (product)', pcp: 'a page type', clp: 'a page type', home: 'a page type (home)', checkout: 'a page type (checkout)', cart: 'a page type (cart)', ecom: 'a platform or channel', app: 'a platform or channel', web: 'a platform or channel' };
+function guessKind(v) {
+  const s = String(v ?? '').trim(); if (!s || s.length > 200) return '';
+  if (TOKENS[s.toLowerCase()]) return TOKENS[s.toLowerCase()];
+  if (/^https?:\/\//i.test(s)) return 'a web address';
+  if (/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(s)) return 'an email address';
+  if (/^(true|false|yes|no|y|n|0|1|on|off|guest|member|anonymous|authenticated|logged[ _-]?(in|out)|signed[ _-]?(in|out))$/i.test(s)) return 'a yes/no or login status';
+  if (/^\d{1,2}:\d{2}/.test(s) || /^\d{4}-\d{2}-\d{2}/.test(s) || /\b(mon|tue|wed|thu|fri|sat|sun)(day)?\b/i.test(s)) return 'a date or time';
+  if (/^[a-z]{2}[:|/_-][a-z]{2,3}$/i.test(s)) return 'a locale (country and language)';
+  if (/^[£$€₹]\s?\d/.test(s) || /^\d+([.,]\d+)?$/.test(s)) return 'a number or amount';
+  if (/^[A-Za-z0-9]{12,}$/.test(s) && /\d/.test(s) && /[A-Za-z]/.test(s)) return 'an ID';
+  return '';
+}
+// The loaded name wins; then a field match; then the value's shape
+function guessText(h, k) { const f = guessField(h, k); if (f) return 'looks like ' + f; const kind = guessKind(h?.vars?.[k]); return kind ? 'maybe ' + kind : ''; }
+// For the side panel: HTML, green for a loaded name and faint for a guess
+const varNoteHtml = (h, k) => { const n = vName(k); if (n) return `<small class="vn">${esc(n)}</small>`; const g = guessText(h, k); return g ? `<small class="vn guess">${esc(g)}</small>` : ''; };
 const exportLabel = k => vName(k) ? `${k} (${vName(k)})` : k;
 // Many products in one cell: shown side by side, copied one per line, so they paste down an Excel column
 const cellText = (y, q) => {
@@ -244,7 +260,7 @@ const goods = h => h.items.map((it, i) => {
   const name = it.item_name || it.Product || it.item_id || it.name || it.id || 'No name';
   return h.items.length === 1 ? kv(o) : `<details class="pr"><summary>${i + 1}. ${esc(name)}</summary>${kv(o)}</details>`;
 }).join('');
-const kv = (o, as, note) => `<div class="kv">${Object.entries(o).map(([k, v]) => { const n = note && note(k); return `<span ${cp(k)}>${esc(k)}${n ? `<small class="vn">${esc(n)}</small>` : ''}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`; }).join('')}</div>`;
+const kv = (o, as, note) => `<div class="kv">${Object.entries(o).map(([k, v]) => { const n = note ? note(k) : ''; return `<span ${cp(k)}>${esc(k)}${n || ''}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`; }).join('')}</div>`;
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
 const list = s => [...s].join(', ') || 'None found';
@@ -298,11 +314,15 @@ const VIEW = {
     const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}${vName(k) ? `<small class="vn">${esc(vName(k))}</small>` : ''}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–')  : k === 'Page address' ? esc(short(y, sites)) : cellText(y, q)}</td>`).join('')}</tr>`;
+      // A loaded name is authoritative; a guess is shown only when every hit that has this variable agrees on it
+      const vn = vName(k);
+      let note = vn ? `<small class="vn">${esc(vn)}</small>` : '';
+      if (!vn && VARRE.test(k)) { const gs = new Set(); v.forEach((y, i) => { if (y != null && y !== '') { const gg = guessText(vis[i], k); if (gg) gs.add(gg); } }); if (gs.size === 1) note = `<small class="vn guess">${esc([...gs][0])}</small>`; }
+      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}${note}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–')  : k === 'Page address' ? esc(short(y, sites)) : cellText(y, q)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
     return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}
-Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}${g === 'Products' && h.items.length > 1 ? ` (${h.items.length})` : ''}</h3>${g === 'Products' ? goods(h) : kv(o, h.sentAs, (g === 'eVars and props' || g === 'List variables') ? k => varNote(h, k) : null)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}${g === 'Products' && h.items.length > 1 ? ` (${h.items.length})` : ''}</h3>${g === 'Products' ? goods(h) : kv(o, h.sentAs, (g === 'eVars and props' || g === 'List variables') ? k => varNoteHtml(h, k) : null)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
   },
   tests() {
     const all = overall(tests, saved ? Math.max(0, ...tests.map(t => t.load)) : load), run = all.filter(t => !t.flag), flags = all.filter(t => t.flag), quiet = [...products].filter(p => !all.some(t => t.p && (t.p === p || t.p.startsWith(p + ' ')))).sort();

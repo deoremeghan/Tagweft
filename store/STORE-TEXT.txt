@@ -1,5 +1,5 @@
 TAGWEFT: WHAT TO PASTE INTO THE CHROME WEB STORE FORM
-Version 1.9.0
+Version 1.9.1
 
 Publisher name (in your account settings): Meghan Deore
 
