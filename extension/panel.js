@@ -4,6 +4,7 @@ import { fullName, idName, BUILT_IN } from './vendors.js';
 import { pageLayers, added, changes, flatten, titleOf } from './layer.js';
 import { loadPlan, readPlan, judge, saysWrong, example, planFrom, results } from './plan.js';
 import { pageTests, productOf, PRODUCTS, carries, fromRequest, fromHit, monetateIn, named, note, overall, testName, version } from './experiments.js';
+import { findInPage, readPlaces, readEntry, guess, testsIn, hitFields, goodRule, BETWEEN, SPLIT } from './places.js';
 import { pack, unpack as openVisit } from './visit.js';
 
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
@@ -55,7 +56,8 @@ function addId(id) {
 chrome.webRequest.onBeforeRequest.addListener(d => {
   if (d.tabId !== tab || saved) return;
   noteTag(d.url);
-  addProduct(productOf(d.url));
+  const made = productOf(d.url);
+  if (made) { addProduct(made); sentTo.push({ product: made, text: d.url + (d.requestBody && !isPacked(d) ? '\n' + text(d) : '') }); if (sentTo.length > 60) sentTo.shift(); }
   if (carries(d.url)) { const at = here(undefined, d.timeStamp); bodyOf(d).then(b => addTests(fromRequest(d.url, b), at)).catch(() => {}); }
   if (!isHit(d.url, own)) return;
   const known = byRequest.get(d.requestId);
@@ -83,9 +85,15 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
 const bodyOf = async d => isPacked(d) ? new Response(new Blob(d.requestBody.raw.map(p => p.bytes)).stream().pipeThrough(new DecompressionStream('gzip'))).text() : text(d);
 const here = (n, t) => ({ load, t: t || Date.now(), page: page.url, n });
 function addTests(list, at) { if (saved) return; let any = false; for (const t of list) any = note(tests, t, at) || any; if (any) later(); }
-function readTests(h) { addTests(fromHit(h, products.has('Monetate')), { load: h.load, t: h.t, page: h.page['Page address'] || h.seenOn, n: h.n }); }
+function readTests(h) { addTests([...ruleHit(h), ...fromHit(h, products.has('Monetate'))], { load: h.load, t: h.t, page: h.page['Page address'] || h.seenOn, n: h.n }); }
 // Monetate is often noticed after the first hits: those are read once more
 function addProduct(p) { if (!p || products.has(p)) return; products.add(p); if (p === 'Monetate') hits.filter(h => h.load === load).forEach(readTests); later(); }
+// Places the person showed: read beside everything else
+let rules = [], sentTo = [];
+const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
+const mine = (url, kinds) => { const h = hostOf(url); return rules.filter(r => kinds.includes(r.kind) && (r.host === '*' || r.host === h)); };
+const ruleHit = h => mine(h.seenOn || page.url, ['hit']).filter(r => r.tool === h.tool).flatMap(r => { const v = hitFields(h)[r.path[0]]; return v == null ? [] : testsIn(r, [{ value: String(v) }]); });
+const ruleLayer = (value, url) => mine(url, ['layer']).flatMap(r => testsIn(r, readEntry(r.path, value)));
 let asking = false, asked = 0;
 async function askPage() {
   if (tab == null || !page.ok || page.gone || saved || asking) return;
@@ -95,6 +103,11 @@ async function askPage() {
     if (turn !== layerTurn || saved || !r?.result) return;
     for (const u of r.result.scripts) addProduct(productOf(u));
     addTests(r.result.tests, at);
+    const own = mine(page.url, ['page', 'local', 'session', 'cookie']);
+    if (own.length) {
+      const [o] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: readPlaces, args: [own] });
+      if (turn === layerTurn && !saved && o?.result) addTests(own.flatMap((x, i) => testsIn(x, o.result[i] || [])), at);
+    }
   } catch { /* the page is changing or closed */ } finally { asking = false; }
 }
 const finish = (d, state, status) => { const g = byRequest.get(d.requestId); if (g) { g.forEach(h => { h.state = state; h.status = status; h.took = d.timeStamp - h.t; }); byRequest.delete(d.requestId); later(); } };
@@ -146,7 +159,7 @@ async function readLayer(hitTime) {
     for (const [src, x] of Object.entries(r.result)) {
       const old = layerKnown[src]; layerKnown[src] = x;
       const more = x.list ? added(old?.all || [], x.all) : x.all;
-      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); addTests([...monetateIn(value, products.has('Monetate')), ...named(Array.isArray(value) && value[0] === 'event' ? value[2] : value)], here()); any = true; });
+      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); addTests([...ruleLayer(value, page.url), ...monetateIn(value, products.has('Monetate')), ...named(Array.isArray(value) && value[0] === 'event' ? value[2] : value)], here()); any = true; });
     }
     if (layer.length > 1000) layer = layer.slice(-1000);
     if (any) later();
@@ -167,7 +180,7 @@ async function setDebug(on) {
   } catch (e) { st.debug = false; st.msg = 'Debug mode could not be switched on: ' + e.message; }
   draw();
 }
-function clear() { tests = []; hits = []; layer = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
+function clear() { tests = []; sentTo = []; hits = []; layer = []; wrong = []; byRequest.clear(); next = 1; start = 0; st.sel = null; dropped = false; newPage = false; }
 async function connect(id, following) {
   if (id == null || id === tab) return;
   if (saved) { if (following) return; leaveVisit(); }
@@ -200,6 +213,17 @@ const later = () => { if (!queued) { queued = true; setTimeout(() => { queued = 
 addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, held: true }; }, true);
 for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () => { if (down) down.held = false; if (waiting) { waiting = false; later(); } }, true);
 const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
+// Many products in one cell: shown side by side, copied one per line, so they paste down an Excel column
+const cellText = (y, q) => {
+  const l = String(y).split('\n'); if (l.length < 2) return esc(y);
+  const hit = q ? l.filter(x => x.toLowerCase().includes(q)) : [];
+  return hit.length && hit.length < l.length ? `<b>${hit.length} of ${l.length}:</b> ${esc(hit.join(', '))}` : esc(l.join(', '));
+};
+const goods = h => h.items.map((it, i) => {
+  const o = {}; for (const [k, v] of Object.entries(it)) if (/^Product (eVars|events)$/.test(k)) { for (const p of String(v).split('|')) { const e = p.indexOf('='); if (p) o[e < 0 ? p : p.slice(0, e)] = e < 0 ? 'set' : p.slice(e + 1) || '(empty)'; } } else o[k] = v;
+  const name = it.item_name || it.Product || it.item_id || it.name || it.id || 'No name';
+  return h.items.length === 1 ? kv(o) : `<details class="pr"><summary>${i + 1}. ${esc(name)}</summary>${kv(o)}</details>`;
+}).join('');
 const kv = (o, as) => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span ${cp(k)}>${esc(k)}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`).join('')}</div>`;
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
@@ -253,18 +277,18 @@ const VIEW = {
     const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–') : esc(k === 'Page address' ? short(y, sites) : y)}</td>`).join('')}</tr>`;
+      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–')  : k === 'Page address' ? esc(short(y, sites)) : cellText(y, q)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
     return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}
-Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}</h3>${kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}${g === 'Products' && h.items.length > 1 ? ` (${h.items.length})` : ''}</h3>${g === 'Products' ? goods(h) : kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
   },
   tests() {
     const all = overall(tests, saved ? Math.max(0, ...tests.map(t => t.load)) : load), run = all.filter(t => !t.flag), flags = all.filter(t => t.flag), quiet = [...products].filter(p => !all.some(t => t.p && (t.p === p || t.p.startsWith(p + ' ')))).sort();
     const row = t => `<div class="ex"><div><b ${cp(testName(t))}>${esc(testName(t))}</b>${t.name && t.id ? `<small>ID <span ${cp(t.id)}>${esc(t.id)}</span></small>` : ''}</div><div><b ${cp(version(t))}>${esc(version(t))}</b>${t.vname && t.vid && !t.held ? `<small>ID <span ${cp(t.vid)}>${esc(t.vid)}</span></small>` : ''}${t.was ? `<small class="chg">Changed, it was ${esc(t.was)}</small>` : ''}</div><div>${esc(t.p || t.by || 'Not named')}${t.p ? '' : '<small>Named by the page or a hit</small>'}</div><div><span class="tag ${t.now ? '' : 'no'}">${t.now ? 'On this page' : 'Earlier page'}</span>${t.n && hits.some(h => h.n === t.n) ? `<small><button class="lnk" data-n="${t.n}">hit ${t.n}</button></small>` : ''}</div></div>`;
     const box = (title, l) => `<div class="card"><h2>${title}</h2><div class="ex exh"><span>Test</span><span>Version shown</span><span>Product</span><span>Seen</span></div>${l.map(row).join('')}</div>`;
-    const TIP = { Monetate: 'No test name was found in the page, its data layer or its hits. Either this visitor is in no test, or the site does not share it. A custom third-party report in Monetate can share it, with this line: <code>window.monetate.campaigns = campaigns;</code>', 'Adobe Target': 'In Adobe Target, switch on the response tokens for activity and experience names, and let the page keep them in <code>ttMETA</code>.' };
-    return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>No tests seen ${hits.length ? 'on these pages' : 'yet'}</b><p>${!hits.length && !saved ? 'No hits have been seen either, so this page may have loaded before TagWeft was watching. Tests are often named in the hits. Reload the page to see them.</p><button class="btn" data-do="reload">Reload the page</button><p>' : ''}${quiet.length ? 'A testing product is here, but it does not say which version is shown. See below.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'Either no test is running for this visitor, or the product does not tell the page.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span></div>`;
+    const TIP = { Monetate: 'Press Find a test and type the name or number of one that is running. If it is nowhere on the page, a custom third-party report in Monetate can share it, with this line: <code>window.monetate.campaigns = campaigns;</code>', 'Adobe Target': 'In Adobe Target, switch on the response tokens for activity and experience names, and let the page keep them in <code>ttMETA</code>.' };
+    return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>${quiet.length ? 'TagWeft could not read the tests here' : hits.length ? 'No tests found' : 'No tests seen yet'}</b><p>${!hits.length && !saved ? 'No hits have been seen either, so this page may have loaded before TagWeft was watching. Tests are often named in the hits. Reload the page to see them.</p><button class="btn" data-do="reload">Reload the page</button><p>' : ''}${quiet.length ? 'A testing product is on this page, and tests may well be running. This site keeps their names in a place TagWeft does not know yet. Type one test you know is running, and TagWeft will find the place and remember it.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p><button class="btn ${quiet.length ? 'main' : ''}" data-do="teach">Find a test</button></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'TagWeft cannot tell if a test is running. Press Find a test if you know one is.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span>${run.length ? '<button class="btn" data-do="teach">Find a test that is missing</button>' : ''}</div>${rules.length ? `<div class="card"><h2>Places you showed TagWeft</h2>${rules.map((r, i) => `<div class="fl" style="grid-template-columns:1fr 200px auto"><b>${esc(r.label)}</b><span class="mut">${r.host === '*' ? 'Every site' : esc(r.host)}</span><button class="btn" data-rule="${i}">Remove</button></div>`).join('')}</div>` : ''}`;
   },
   layer() {
     const q = st.lq.trim().toLowerCase();
@@ -429,6 +453,60 @@ function leaveVisit() {
 }
 $('#vclose').onclick = () => $('#keepv').close();
 $('#vsave').onclick = () => { const v = { hits, layer, tests, page, load, own, version: APP.version, products: [...products], ids: Object.fromEntries(Object.entries(ids).map(([k, x]) => [k, [...x]])) }; save(new Blob([pack(v, $('#vmail').checked)], { type: 'application/json' }), 'json', 'visit'); $('#keepv').close(); say('Visit saved'); };
+// Show TagWeft where the tests are: find one by name, check the preview, and that place is read from then on
+const WHERE = { page: 'In the page', local: 'Kept by the browser', session: 'Kept for this visit', cookie: 'Cookie', layer: 'Data layer', code: 'In the page code', sent: 'Sent to' };
+const placeName = f => f.kind === 'hit' ? `${f.tool}: ${f.path[0]}` : `${WHERE[f.kind]}: ${f.path.join('.')}`;
+let teach = { list: [], pick: -1, rule: null, q: '', word: '' };
+async function findTest(q) {
+  const found = [], put = f => { const k = `${f.kind}|${f.tool || ''}|${f.path.map(x => /^\d+$/.test(x) ? '*' : x).join('.')}`, o = found.find(x => x.k === k); if (o) o.times++; else found.push({ ...f, k, times: 1 }); }, low = q.toLowerCase();
+  for (const h of [...hits].reverse()) for (const [k, v] of Object.entries(hitFields(h))) if (String(v).toLowerCase().includes(low)) put({ kind: 'hit', tool: h.tool, path: [k], value: String(v) });
+  const walk = (v, path, near) => { if (v && typeof v === 'object') { const n = Object.fromEntries(Object.entries(v).filter(([, y]) => y != null && typeof y !== 'object').slice(0, 25).map(([x, y]) => [x, String(y)])); for (const [k, x] of Object.entries(v)) if (path.length < 10) { if (x && typeof x === 'object' && k.toLowerCase().includes(low)) put({ kind: 'layer', path: [...path, k], value: '', key: true, inside: Object.fromEntries(Object.entries(x).filter(([, y]) => y != null && typeof y !== 'object').map(([a, y]) => [a, String(y)])) }); walk(x, [...path, k], n); } } else if (v != null && path.length && (String(v).toLowerCase().includes(low) || path.at(-1).toLowerCase().includes(low))) put({ kind: 'layer', path, value: String(v), near, key: !String(v).toLowerCase().includes(low) }); };
+  for (const x of [...layer].reverse()) walk(x.value, []);
+  let failed = '';
+  if (!saved && tab != null && page.ok && !page.gone) try {
+    const [o] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: findInPage, args: [q] });
+    for (const f of o?.result?.found || []) if (!/^(dataLayer|digitalData|utag_data|adobeDataLayer)$/.test(f.path[0]) || f.kind !== 'page') put(f);
+    if (o?.result?.code) put({ kind: 'code', path: ['script'], value: o.result.code });
+  } catch { failed = ' The page itself could not be searched. Reload it and try again.'; }
+  for (const s of sentTo) { let t = s.text; try { t = decodeURIComponent(t); } catch { /* as it is */ } const i = t.toLowerCase().indexOf(low); if (i >= 0) put({ kind: 'sent', path: [s.product], value: t.slice(Math.max(0, i - 60), i + 140) }); }
+  return { found: found.slice(0, 40), failed };
+}
+const learns = f => !['code', 'sent'].includes(f.kind);
+function drawTeach() {
+  const { list, pick, rule, q } = teach, f = list[pick], opt = (v, on, t) => `<option value="${esc(v)}" ${v === on ? 'selected' : ''}>${esc(t)}</option>`, say1 = c => c === '' ? 'Nothing' : c === ' ' ? 'A space' : c;
+  $('#tlist').innerHTML = list.map((x, i) => `<div class="fl ${i === pick ? 'on' : ''}"><div><b>${esc(x.kind === 'sent' ? 'Sent to ' + x.path[0] : placeName(x))}</b>${x.times > 1 ? ` <span class="mut">${x.times} times</span>` : ''}<p>${esc((x.value || Object.entries(x.inside || {}).map(([a, b]) => `${a}: ${b}`).join(', ') || '(a group of values)').slice(0, 220))}</p></div>${learns(x) ? `<button class="btn" data-place="${i}">${i === pick ? 'Chosen' : 'Read tests from here'}</button>` : '<span class="mut">To look at only</span>'}</div>`).join('');
+  $('#tpick').hidden = !f; if (!f) return;
+  const fields = Object.keys(f.near || f.inside || {}), got = f.kind === 'hit' ? hits.filter(h => h.tool === f.tool).slice(-1).map(() => ({ value: f.value })) : null;
+  $('#tform').innerHTML = rule.mode === 'text' ? `<label>Between two tests<select data-set="between">${opt('', rule.between, 'Nothing, only one test')}${BETWEEN.map(c => opt(c, rule.between, say1(c))).join('')}</select></label><label>Between test and version<select data-set="split">${opt('', rule.split, 'Nothing, no version')}${SPLIT.map(c => opt(c, rule.split, say1(c))).join('')}</select></label>`
+    : rule.mode === 'fields' ? `<label>Test name<select data-set="name">${f.inside ? opt('(key)', rule.name, 'The name of the group') : ''}${fields.map(k => opt(k, rule.name, k)).join('')}</select></label><label>Version<select data-set="ver">${fields.map(k => opt(k, rule.ver, k)).join('')}</select></label>` : '<p>Each name is read as a test, and its value as the version.</p>';
+  const one = rule.mode === 'text' ? [{ value: f.value }] : rule.mode === 'map' ? [{ fields: f.near || {} }] : [{ key: f.path.at(-1), fields: f.near || f.inside || {} }], seen = testsIn(rule, one);
+  $('#tshow').innerHTML = seen.length ? seen.slice(0, 12).map(t => `<div class="fl"><b>${esc(testName(t))}</b><span>${esc(version(t))}</span></div>`).join('') + (seen.length > 12 ? `<div class="tally mut">And ${seen.length - 12} more.</div>` : '') : '<div class="tally mut">Nothing can be read this way. Change the choices above.</div>';
+  $('#tsave').disabled = !seen.length;
+}
+function openTeach(word) { teach = { list: [], pick: -1, rule: null, q: '', word }; $('#tq').value = ''; $('#tnote').textContent = ''; drawTeach(); $('#tword').hidden = !word; $('#tword').textContent = `Look for anything named ${word}`; $('#teach').showModal(); $('#tq').focus(); }
+async function runFind(q) {
+  q = q.trim(); if (q.length < 3) { $('#tnote').textContent = 'Type at least 3 letters or numbers.'; return; }
+  $('#tnote').textContent = 'Looking…'; const { found, failed } = await findTest(q);
+  Object.assign(teach, { list: found, pick: -1, rule: null, q });
+  $('#tnote').textContent = (found.length ? `Found in ${found.length} ${found.length === 1 ? 'place' : 'places'}. Choose the one that holds the test and its version.` : `"${q}" is nowhere in the hits, the data layer, the page or what the browser keeps for this site. Check the spelling, or try the test's number.`) + failed; drawTeach();
+}
+$('#tfind').onsubmit = e => { e.preventDefault(); runFind($('#tq').value); };
+$('#tword').onclick = () => { $('#tq').value = teach.word; runFind(teach.word); };
+$('#tclose').onclick = () => $('#teach').close();
+$('#tlist').onclick = e => {
+  const b = e.target.closest('[data-place]'); if (!b) return; const f = teach.list[teach.pick = +b.dataset.place], quiet = [...products].filter(p => !tests.some(t => t.p === p));
+  teach.rule = { name: '', ver: '', between: '', split: '', ...guess(f, teach.q), kind: f.kind, tool: f.tool || '', label: placeName({ ...f, path: f.path.map(x => /^\d+$/.test(x) ? '*' : x) }), product: quiet.length === 1 ? quiet[0] : '', host: hostOf(page.url) };
+  $('#thost').textContent = hostOf(page.url) || 'this site'; $('#tonly').checked = true; drawTeach(); $('#tpick').scrollIntoView({ block: 'nearest' });
+};
+$('#tform').onchange = e => { const k = e.target.dataset.set; if (k) { teach.rule[k] = e.target.value; drawTeach(); } };
+const keepRules = () => chrome.storage.local.set({ rules });
+$('#tsave').onclick = () => {
+  const x = goodRule({ ...teach.rule, host: $('#tonly').checked ? teach.rule.host : '*' }); if (!x) { $('#tnote').textContent = 'Open a website first, then try again.'; return; }
+  rules = rules.filter(r => !(r.label === x.label && r.host === x.host)); rules.push(x); keepRules(); $('#teach').close();
+  if (x.kind === 'hit') hits.forEach(readTests);
+  if (x.kind === 'layer') layer.forEach(l => { if (x.host === '*' || hostOf(l.site) === x.host) addTests(testsIn(x, readEntry(x.path, l.value)), here(undefined, l.t)); });
+  askPage(); say('Saved. Tests are read from there now.'); draw();
+};
 $('#gclose').onclick = () => $('#guide').close();
 $('#guide').onclick = e => { if (e.target.id === 'guide') e.target.close(); };
 $('#oclose').onclick = () => $('#own').close();
@@ -464,7 +542,8 @@ document.addEventListener('click', e => {
   if (bef) { const h = hits.find(y => y.n === +bef.dataset.before), x = layer.filter(y => y.t < h.t).at(-1); st.lq = ''; if (x) st.open.add(x.id); st.view = 'layer'; draw(); $(`[data-dl="${x?.id}"]`)?.scrollIntoView({ block: 'center' }); return; }
   if (one) return copy(hit ? asText(one) : asSent(one), hit ? `Copied hit ${one.n}: ${one.event}` : `Copied hit ${one.n} as sent`);
   // Dragging over part of a value marks it as usual; anything shorter is a click, also right after a double click
-  if (c && !st.pop) { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 24 && getSelection().toString()) return; getSelection().removeAllRanges(); c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c; return copy(v0, `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
+  if (c && !st.pop) { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 24 && getSelection().toString()) return; getSelection().removeAllRanges(); c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c, many = v0.split('\n').length; return copy(v0, many > 1 && c.tagName === 'TD' ? `Copied ${many} values, one per line` : `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
+  const gone = e.target.closest('[data-rule]'); if (gone) { const [x] = rules.splice(+gone.dataset.rule, 1); keepRules(); if (x) tests = tests.filter(t => t.by !== x.label); return draw(); }
   const pile = e.target.closest('[data-clear]'); if (pile) { st.pop = ''; clearOne(pile.dataset.clear); return draw(); }
   if (tool) { st.tool = tool.dataset.tool; st.prop = ''; return draw(); }
   if (st.pop && !e.target.closest('.pop') && d !== 'filter' && d !== 'save' && d !== 'clear') { st.pop = ''; if (!v && !n && !d) return draw(); }
@@ -482,6 +561,7 @@ document.addEventListener('click', e => {
   else if (d === 'openvisit') { st.pop = ''; draw(); $('#visit').click(); }
   else if (d === 'savevisit') { st.pop = ''; draw(); $('#vmail').checked = true; $('#keepv').showModal(); }
   else if (d === 'leavevisit') { leaveVisit(); draw(); }
+  else if (d === 'teach') openTeach([...products].find(p => !tests.some(t => t.p === p)) || '');
   else if (d === 'guide') { $('#guide').showModal(); $('#guide').scrollTop = 0; }
   else if (d === 'tools') { listOwn(); $('#own').showModal(); }
   else if (d === 'example') save(example(), 'xlsx', 'example tag plan');
@@ -525,9 +605,10 @@ setInterval(async () => {
 
 /* ---------- Start ---------- */
 chrome.storage.session.onChanged.addListener(c => { if (c.tab?.newValue != null) connect(c.tab.newValue); });
-const stored = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen']);
+const stored = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen', 'rules']);
 if (stored.reopen) { if (stored.reopen.view in VIEW) st.view = stored.reopen.view; chrome.storage.local.remove('reopen'); }
 if (Array.isArray(stored.own)) own = stored.own;
+if (Array.isArray(stored.rules)) rules = stored.rules.map(goodRule).filter(Boolean);
 if (stored.plan) try { plan = readPlan(stored.plan.rows); planName = stored.plan.name; } catch { /* an unusable plan is left out */ }
 if (stored.keep === false) st.keep = false;
 if (stored.lock === false) st.lock = false;

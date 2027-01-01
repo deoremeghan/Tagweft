@@ -51,6 +51,11 @@ function finish(h, link) {
   return h;
 }
 
+// Web SDK: events sit in groups of a hundred, with a value and sometimes an ID
+const eventsIn = a => Object.entries(a || {}).filter(([k, v]) => /^event\d+(to|-)\d+$/.test(k) && v && typeof v === 'object').flatMap(([, g]) => Object.entries(g)).filter(([k, v]) => /^event\d+$/.test(k) && v != null).map(([k, v]) => k + (v.value != null && String(v.value) !== '1' ? `=${v.value}` : '') + (v.id ? `:${v.id}` : ''));
+// A list arrives as { list: [{ value }] }, { values: [] } or a plain array. Adobe joins it with the delimiter set in the report suite.
+const joined = v => { const l = Array.isArray(v) ? v : v?.list || v?.values; return Array.isArray(l) ? l.map(x => x && typeof x === 'object' ? x.value ?? '' : x).filter(x => x !== '').join(v.delimiter || ',') : v && typeof v === 'object' ? '' : v; };
+
 // Technical names that say nothing about the visit; still shown under Exactly as sent
 const PLAIN = new Set('AQB AQE ndh pf t ts ce ns c j v k ct fid pid pidt oid oidt ot lt cl D vmt vmf mcorgid sdid aamb aamlh callback et lrt pccr vidn -g pev3 tnt tnta mtp cp hp p sess'.split(' '));
 // D=c3 means "copy what is in prop3". Adobe fills it in on its side, so the real value is looked up here.
@@ -113,10 +118,13 @@ export function parseEdge(u, body) {
     set(h.details, 'purchaseID', x.commerce?.order?.purchaseID); set(h.details, 'currency', x.commerce?.order?.currencyCode); set(h.details, 'Order total', x.commerce?.order?.priceTotal);
     const acts = Object.entries(x.commerce || {}).filter(([k, v]) => k !== 'order' && v && (v.value != null || v.id != null)).map(([k]) => k);
     if (acts.length) h.details.commerce = acts.join(',');
-    h.items = (x.productListItems || []).map(p => { const it = {}; set(it, 'Product', p.name || p.SKU); if (p.name) set(it, 'SKU', p.SKU); set(it, 'Quantity', p.quantity); set(it, 'Total price', p.priceTotal); return it; });
+    h.items = (x.productListItems || []).map(p => { const it = {}; set(it, 'Product', p.name || p.SKU); if (p.name) set(it, 'SKU', p.SKU); set(it, 'Quantity', p.quantity); set(it, 'Total price', p.priceTotal);
+      const a = p._experience?.analytics; set(it, 'Product events', eventsIn(a).join('|')); set(it, 'Product eVars', Object.entries(a?.customDimensions?.eVars || {}).filter(([, v]) => v != null).map(([k, v]) => `${k}=${v}`).join('|')); return it; });
     const dims = x._experience?.analytics?.customDimensions || {};
     for (const [k, v] of Object.entries({ ...dims.eVars, ...dims.props })) take(h, k, v);
-    for (const [k, v] of Object.entries(own)) if (k === 'contextData') flat(v, '', h.context); else if (typeof v !== 'object' || Array.isArray(v)) { if (!take(h, k, v)) set(h.details, k, v); }
+    for (const [k, v] of Object.entries({ ...dims.lists, ...dims.hierarchies, ...dims.listProps })) take(h, k, joined(v));
+    const evs = eventsIn(x._experience?.analytics); if (evs.length) h.details.events = evs.join(',');
+    for (const [k, v] of Object.entries(own)) if (k === 'contextData') flat(v, '', h.context); else if (typeof v !== 'object' || Array.isArray(v)) { if (!take(h, k, /^(l|list|h|hier)\d$/.test(k) ? joined(v) : v)) set(h.details, k, v); }
     // Whatever is left of the XDM and data, under its own name
     for (const k of ['eventType', 'productListItems', 'identityMap', 'commerce', 'web', 'implementationDetails', 'placeContext', 'device', 'environment', 'timestamp']) delete x[k];
     if (x._experience?.analytics) delete x._experience.analytics;

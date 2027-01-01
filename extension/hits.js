@@ -102,18 +102,28 @@ export function check(hits) {
 }
 
 const products = h => Object.assign({}, ...h.items.map((it, i) => Object.fromEntries(Object.entries(it).map(([k, v]) => [h.items.length > 1 ? `${i + 1}. ${k}` : k, v]))));
+// In the table a list page would need two rows per product. One row per detail holds them all instead, one product on each line.
+const packed = h => {
+  const l = h.items; if (!l.length) return {};
+  const o = { 'Number of products': String(l.length) };
+  for (const k of new Set(l.flatMap(Object.keys))) o[k] = l.map(it => String(it[k] ?? '–').replace(/[\r\n]+/g, ' ')).join('\n');
+  return o;
+};
+const only = (o, test) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => test(k)));
+const isList = k => /^list\d$/.test(k);
 const secs = ms => `${(ms / 1000).toFixed(1)} s`;
 // The time on the clock when the hit left the page, such as 10:15:32
 export const clock = (t, ms) => { const d = new Date(t), p = (n, l = 2) => String(n).padStart(l, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}${ms ? '.' + p(d.getMilliseconds(), 3) : ''}`; };
 const timing = h => h.t ? { 'Captured at': clock(h.t, true), ...(h.since == null ? {} : { 'After page opened': secs(h.since) }), 'Since first hit': secs(h.at), ...(h.took == null ? {} : { 'Answer took': `${Math.round(h.took)} ms` }) } : {};
-export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['eVars and props', h => h.vars], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Experiments', h => h.tests || {}], ['Timing', timing], ['Sending', h => ({ Tool: fullName(h.tool) + (h.sdk ? ' (Web SDK)' : ''), ...(h.id ? { [h.sdk ? 'Datastream' : idName(h.tool)]: h.id } : {}), 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
+export const GROUPS = [['Page', h => h.page], ['Event details', h => h.details], ['List variables', h => only(h.vars, isList)], ['eVars and props', h => only(h.vars, k => !isList(k))], ['Context data', h => h.context], ['Products', products], ['About the visitor', h => h.user], ['Visit', h => h.visit], ['Experiments', h => h.tests || {}], ['Timing', timing], ['Sending', h => ({ Tool: fullName(h.tool) + (h.sdk ? ' (Web SDK)' : ''), ...(h.id ? { [h.sdk ? 'Datastream' : idName(h.tool)]: h.id } : {}), 'Sent to': h.host, Result: { sent: 'Received', blocked: 'Blocked', unsure: 'Not confirmed', waiting: 'Waiting' }[h.state] + (h.status ? ` (${h.status})` : '') })]];
 // Rows for the table and for Excel: [group, name, values per hit]
 export function table(hits) {
   const rows = [];
   for (const [g, get] of GROUPS) {
-    const got = hits.map(get), keys = [...new Set([...got.flatMap(Object.keys), ...(g === 'eVars and props' ? hits.flatMap(h => Object.keys(h.sentAs || {}).filter(k => /^(eVar|prop|list|hier)\d/.test(k))) : [])])];
-    if (g === 'Products') keys.sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0));
-    if (g === 'eVars and props') keys.sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
+    const got = hits.map(g === 'Products' ? packed : get), keys = [...new Set([...got.flatMap(Object.keys), ...(g === 'eVars and props' ? hits.flatMap(h => Object.keys(h.sentAs || {}).filter(k => /^(eVar|prop|hier)\d/.test(k))) : []), ...(g === 'List variables' ? hits.flatMap(h => Object.keys(h.sentAs || {}).filter(isList)) : [])])];
+    // Said openly: an Adobe hit without lists is common, and a missing row would look like a fault in TagWeft
+    if (g === 'List variables' && !keys.length && hits.some(h => h.tool === 'Adobe')) keys.push('list1 to list3');
+    if (g === 'eVars and props' || g === 'List variables') keys.sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }));
     for (const k of keys) rows.push([g, k, got.map(o => o[k])]);
   }
   return rows;
@@ -124,7 +134,7 @@ export const asSent = h => h.url + (h.body ? '\n\n' + h.body : '');
 // CSV with one row per hit, ready to filter or pivot. Text that a spreadsheet could run as a formula gets a ' in front.
 export function asCsv(hits) {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const cols = table(hits).filter(([g, k]) => k !== 'Tool' && !(g === 'Timing' && k === 'Since first hit'));
+  const cols = table(hits).filter(([g, k]) => k !== 'Tool' && k !== 'list1 to list3' && !(g === 'Timing' && k === 'Since first hit'));
   return '\ufeff' + [['Hit', 'Tool', 'Event', 'Seconds since first hit', ...cols.map(c => c[1])], ...hits.map((h, i) => [h.n, h.tool, h.event, (h.at / 1000).toFixed(1), ...cols.map(c => c[2][i])])].map(r => r.map(cell).join(',')).join('\r\n');
 }
 

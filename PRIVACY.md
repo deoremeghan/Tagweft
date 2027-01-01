@@ -21,6 +21,7 @@ With "Lock to tab" off, the tab is the one you are looking at. What a website pu
 - **Your settings, your tag plan and the tools you added** are kept in this browser until you remove them or remove TagWeft. So is the number of the tab you were on, so that the window can open again after an update.
 - **Files and copies** (Excel, CSV, pictures, reports) are made only when you ask for them, and go to your own computer or clipboard. They contain what the website sent, so check them before you share them.
 
+- **Find a test** searches the page, and the cookies and storage of that one site, for the words you type, only when you press Find. If you save a place, TagWeft keeps its name and the site's address in this browser, and reads only that place from then on, until you remove it.
 - **A saved visit** is a file with the hits, data layer and tests, made only when you choose "Save this visit". It goes to your own computer. Email addresses are hidden in it unless you choose otherwise; other personal details stay in it. TagWeft does not send it anywhere. If you share it, whoever opens it sees what is inside.
 
 ## What it sends
