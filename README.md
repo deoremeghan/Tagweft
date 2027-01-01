@@ -1,6 +1,6 @@
 # TagWeft: analytics tag debugger
 
-**Version 1.8.2** (1 January 2027). Created by Meghan Deore ([LinkedIn](https://www.linkedin.com/in/deoremeghan), [GitHub](https://github.com/deoremeghan)).
+**Version 1.9.0** (1 January 2027). Created by Meghan Deore ([LinkedIn](https://www.linkedin.com/in/deoremeghan), [GitHub](https://github.com/deoremeghan)).
 
 ## What it is
 
@@ -34,6 +34,7 @@ To update: replace the folder, or run `git pull` in it. An open TagWeft window n
 - **Adobe:** AppMeasurement (`/b/ss/`) and Web SDK hits, with eVars, props, events, products and context data under their own names. Copies such as `D=c3` show the real value, with the copy beside it. Hits to several report suites are counted for each.
 - **Other tools:** Amplitude, Segment and Mixpanel. Ad pixels have a place of their own: Meta, TikTok, Google Ads, Microsoft Ads, Pinterest and LinkedIn. Under **Summary → Add a tool** you can add any other tool by part of its address.
 - **Experiments:** the A/B tests and personalisation this visitor is in, with the version shown. It reads Optimizely, VWO, AB Tasty, Kameleoon, Convert, GrowthBook, Dynamic Yield and PostHog from the page, LaunchDarkly, Statsig, Split, Optimizely Feature, Amplitude and Mixpanel experiments from what they send, and any test named in a hit or the data layer. Monetate is read from the page's data, the data layer, and the Adobe and Google hits that carry its tests. Adobe Target is read when the site shares its tests. When a site keeps its tests somewhere else, **Find a test** searches for one you name in the hits, the data layer, the page, cookies and storage, and remembers the place. Other testing products are named when found. A version that changes during the visit is pointed out.
+- **Adobe variable names:** Adobe sends numbers (eVar1, prop3, list2). Load your SDR (two columns: variable, name) to see what each means across the table, side panel and exports, or TagWeft guesses from the values when a variable matches a standard field.
 - **Save a visit:** keep the hits, data layer and tests as a file, and open it later or on another computer with TagWeft. Email addresses are hidden unless you choose otherwise.
 - **How to read this:** a guide inside the window explains every colour, mark, switch and key.
 - **Checks:** missing order numbers, values or products, hits and page views sent twice, page views sent late (3 seconds or more after the page opened), email addresses being sent, blocked hits, names and values that are too long.

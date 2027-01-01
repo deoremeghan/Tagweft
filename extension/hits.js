@@ -132,23 +132,23 @@ export function table(hits) {
 export const asText = h => [['Event', h.event], ...GROUPS.flatMap(([, get]) => Object.entries(get(h)))].map(([k, v]) => `${k}\t${String(v).replace(/[\t\r\n]+/g, ' ')}`).join('\n');
 export const asSent = h => h.url + (h.body ? '\n\n' + h.body : '');
 // CSV with one row per hit, ready to filter or pivot. Text that a spreadsheet could run as a formula gets a ' in front.
-export function asCsv(hits) {
+export function asCsv(hits, label = k => k) {
   const cell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const cols = table(hits).filter(([g, k]) => k !== 'Tool' && k !== 'list1 to list3' && !(g === 'Timing' && k === 'Since first hit'));
-  return '\ufeff' + [['Hit', 'Tool', 'Event', 'Seconds since first hit', ...cols.map(c => c[1])], ...hits.map((h, i) => [h.n, h.tool, h.event, (h.at / 1000).toFixed(1), ...cols.map(c => c[2][i])])].map(r => r.map(cell).join(',')).join('\r\n');
+  return '\ufeff' + [['Hit', 'Tool', 'Event', 'Seconds since first hit', ...cols.map(c => label(c[1]))], ...hits.map((h, i) => [h.n, h.tool, h.event, (h.at / 1000).toFixed(1), ...cols.map(c => c[2][i])])].map(r => r.map(cell).join(',')).join('\r\n');
 }
 
 // Everything a developer needs to look into a problem, as plain text. Email addresses are left out on purpose.
 const hide = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), '(email hidden)').replace(/[\w.+-]{1,64}%(?:25)*40[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/gi, '(email hidden)');
 // For a file to share: the address is gone, but it is still clear that one was there
 export const maskMail = s => String(s).replace(new RegExp(EMAIL.source, 'gi'), 'hidden@example.invalid').replace(/[\w.+-]{1,64}%(?:25)*40[\w-]{1,63}(?:\.[\w-]{1,63}){0,4}\.[a-z]{2,24}/gi, 'hidden%40example.invalid');
-export function report(h, faults, when, browser, layer) {
+export function report(h, faults, when, browser, layer, label = k => k) {
   const l = [], line = (k, v) => v && l.push(`${k}: ${v}`);
   l.push(faults.length ? 'PROBLEM' : 'HIT TO LOOK AT');
   for (const f of faults) l.push(`- ${f.title}. ${f.why}`);
   l.push('', 'WHERE'); line('Page', h.page['Page address'] || h.seenOn); line('Page name', h.page['Page name'] || h.page['Page title']); line('Time', when); line('Sent after the page opened', h.since == null ? '' : secs(h.since)); line('Browser', browser);
   l.push('', 'HIT'); line('Event', h.event); line('Tool', fullName(h.tool)); line('Sent to', h.id ? `${h.id} (${h.host})` : h.host);
-  for (const [g, get] of GROUPS) if (!['Timing', 'Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(k, v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
+  for (const [g, get] of GROUPS) if (!['Timing', 'Page', 'Visit', 'About the visitor', 'Sending'].includes(g)) for (const [k, v] of Object.entries(get(h))) line(label(k), v + (h.sentAs?.[k] ? ` (sent as ${h.sentAs[k]})` : ''));
   if (layer) l.push('', 'LAST IN THE DATA LAYER BEFORE THIS HIT', layer.length > 3000 ? layer.slice(0, 3000) + '…' : layer);
   return hide(l.join('\n'));
 }

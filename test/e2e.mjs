@@ -33,7 +33,7 @@ const main=()=>p.innerText('main'),shot=n=>p.screenshot({path:`/tmp/tagweft-${n}
 const nav=v=>p.click(`[data-v=${v}]`);const heads=()=>p.$$eval('thead th[data-n]',x=>x.map(y=>[...y.childNodes].find(c=>c.nodeType===3).textContent));
 let shownBy=false,adTab;
 const clr=async()=>{if(await p.$('[data-do=clear]:disabled'))return;await p.click('[data-do=clear]');if(await p.$('[data-do=clearall]'))await p.click('[data-do=clearall]')};
-await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No hits yet/.test(t));shownBy=/TagWeft 1\.8\.2\s+Created by Meghan Deore/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
+await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No hits yet/.test(t));shownBy=/TagWeft 1\.9\.0\s+Created by Meghan Deore/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
 await step('Reload button brings the first hit',async()=>{await p.click('[data-do=reload]');await wait(1200);await nav('network');assert.deepEqual(await heads(),['page_view'])});
 await step('another tab is not mixed in',async()=>{await other.reload();await wait(500);assert.equal((await heads()).length,1)});
 await step('beacon with three events together',async()=>{await site.evaluate(()=>beacon([{en:'view_item',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue ~~ Saree~pr6500~qt1~k0weave~v0Maheshwari'},{en:'scroll','epn.percent_scrolled':'90'},{en:'add_to_cart',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue~pr6500'}]));await wait(500);assert.deepEqual(await heads(),['page_view','view_item','scroll','add_to_cart']);const t=await main();assert(/weave/.test(t)&&/Maheshwari/.test(t)&&/Tissue ~ Saree/.test(t))});
@@ -180,6 +180,26 @@ await step('data layer Clear empties the list but new pushes still show; the emp
   await tp.click('[data-v=network]');await wait(200);assert(/No hits yet/.test(await M()));assert(/Data layer still has what is in the page/.test(await M()),await M());
   await tp.click('[data-v=layer]');await wait(200);assert(/promo/.test(await M()));await tp.click('[data-do=clearlayer]');await wait(300);assert(/No data layer found yet/.test(await M()));assert(/Data layer cleared/.test(await tp.innerText('#toast')));
   await tab.evaluate(()=>dataLayer.push({event:'after_clear',z:9}));await wait(1500);assert(/after_clear/.test(await M()));assert(!/promo/.test(await M()));
+  await tp.close();await tab.close();await wait(300);
+});
+await step('Adobe variable names: loaded names and a value-match guess show in the table, side panel and CSV',async()=>{
+  const tab=await ctx.newPage();await tab.goto('https://vars.example.test/');
+  const sw4=ctx.serviceWorkers().at(-1)||await ctx.waitForEvent('serviceworker');
+  const id=await sw4.evaluate(async()=>(await chrome.tabs.query({})).find(t=>t.url?.includes('vars.example')).id);
+  const[tp]=await Promise.all([ctx.waitForEvent('page'),sw4.evaluate(i=>openFor(i),id)]);await wait(600);
+  await tab.evaluate(()=>{new Image().src='https://vars.d3.sc.omtrdc.net/b/ss/rs/1/J/s1?'+new URLSearchParams({AQB:'1',pageName:'Home',v1:'Home',v5:'Member',c3:'internal-shoes',AQE:'1'})});await wait(1200);
+  const M=()=>tp.innerText('main');await tp.click('[data-v=network]');await wait(200);assert(/eVar5/.test(await M()));
+  // no names yet: eVar1 guessed from value match in the side panel
+  await tp.click('main thead th[data-n]');await wait(200);let side=await tp.innerText('.side');assert(/eVar1\s*looks like Page name/.test(side),side);assert(!/eVar5\s*Customer type/.test(side));await tp.click('.side .x');
+  // load names
+  const fs=(await import('fs')).default;fs.writeFileSync('/tmp/varnames.csv','variable,name\r\neVar5,Customer type\r\nprop3,Internal search\r\n');
+  await tp.click('[data-v=summary]');await wait(200);await tp.click('[data-do=loadnames]');await tp.setInputFiles('#names','/tmp/varnames.csv');await wait(400);assert(/2 names/.test(await tp.innerText('#toast'))||/2 names/.test(await M()));
+  await tp.click('[data-v=network]');await wait(200);const body=await tp.innerText('main tbody');assert(/eVar5\s*Customer type/.test(body),body);assert(/prop3\s*Internal search/.test(body),body);
+  await tp.click('main thead th[data-n]');await wait(200);side=await tp.innerText('.side');assert(/eVar5\s*Customer type/.test(side),side);assert(/eVar1\s*looks like Page name/.test(side),side);await tp.click('.side .x');
+  // CSV carries the loaded name
+  const[dl]=await Promise.all([tp.waitForEvent('download'),tp.click('[data-do=save]').then(()=>tp.click('[data-do=csv]'))]);const path='/tmp/vars.csv';await dl.saveAs(path);const csv=fs.readFileSync(path,'utf8');assert(/eVar5 \(Customer type\)/.test(csv),csv.split('\n')[0]);
+  // remove names
+  await tp.click('[data-v=summary]');await wait(150);await tp.click('[data-do=dropnames]');await wait(200);await tp.click('[data-v=network]');await wait(150);assert(!/Customer type/.test(await tp.innerText('main tbody')));
   await tp.close();await tab.close();await wait(300);
 });
 await ctx.close();srv.close();

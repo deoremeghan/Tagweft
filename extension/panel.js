@@ -16,6 +16,7 @@ let own = [], load = 0, opened = 0;
 let layer = [], layerKnown = {}, layerId = 1, layerTurn = 0, reading = false;
 let tests = [], products = new Set(), saved = null;
 let plan = null, planName = '', verdict = null;
+let names = {}, namesFile = '';
 let hits = [], wrong = [], byRequest = new Map(), next = 1, start = 0, newPage = false, dropped = false;
 let tab = null, page = { title: '', url: '', ok: true, gone: false }, ids = noIds();
 const st = { view: 'summary', sel: null, q: '', hide: new Set(), tool: 'All', prop: '', only: 'all', lq: '', open: new Set(), pop: '', keep: true, lock: true, debug: false, msg: '' };
@@ -216,6 +217,22 @@ for (const t of ['pointerup', 'pointercancel', 'blur']) addEventListener(t, () =
 const bare = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const hits_q = (hay, q, bq) => { hay = String(hay ?? '').toLowerCase(); return hay.includes(q) || (!!bq && bare(hay).includes(bq)); };
 const cp = v => `data-c="${esc(v)}" title="Click to copy"`;
+// Adobe sends numbers (eVar1, prop3, list2); their meaning lives in the site's SDR. The person can load it, or TagWeft guesses from the values.
+const canon = k => { let m; return (m = /^(?:v|eVar)([1-9]\d{0,2})$/.exec(k)) ? 'eVar' + m[1] : (m = /^(?:c|prop)([1-9]\d?)$/.exec(k)) ? 'prop' + m[1] : (m = /^(?:l|list)([1-3])$/.exec(k)) ? 'list' + m[1] : (m = /^(?:h|hier)([1-5])$/.exec(k)) ? 'hier' + m[1] : k; };
+const VARRE = /^(?:eVar\d|prop\d|list\d|hier\d)/;
+const vName = k => names[canon(k)] || '';
+// A best guess when no name is loaded: the variable carries the same value as a standard field on the same hit
+function guessVar(h, k) {
+  if (!h || !VARRE.test(k)) return '';
+  const v = h.vars?.[k]; if (v == null || v === '') return '';
+  const std = [['Page name', h.page['Page name']], ['Page address', h.page['Page address']], ['Site section', h.page['Site section']], ['Page before', h.page['Page before']], ['Campaign', h.vars['Campaign (tracking code)']], ['Events', h.details.events]];
+  for (const [n, val] of std) if (val != null && val !== '' && String(val) === String(v)) return n;
+  for (const it of h.items || []) { if (it.Product && String(it.Product) === String(v)) return 'Product name'; if (it.Category && String(it.Category) === String(v)) return 'Product category'; }
+  return '';
+}
+// For the side panel and exports: the loaded name, else a guess marked as such
+const varNote = (h, k) => vName(k) || (guessVar(h, k) ? 'looks like ' + guessVar(h, k) : '');
+const exportLabel = k => vName(k) ? `${k} (${vName(k)})` : k;
 // Many products in one cell: shown side by side, copied one per line, so they paste down an Excel column
 const cellText = (y, q) => {
   const l = String(y).split('\n'); if (l.length < 2) return esc(y);
@@ -227,7 +244,7 @@ const goods = h => h.items.map((it, i) => {
   const name = it.item_name || it.Product || it.item_id || it.name || it.id || 'No name';
   return h.items.length === 1 ? kv(o) : `<details class="pr"><summary>${i + 1}. ${esc(name)}</summary>${kv(o)}</details>`;
 }).join('');
-const kv = (o, as) => `<div class="kv">${Object.entries(o).map(([k, v]) => `<span ${cp(k)}>${esc(k)}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`).join('')}</div>`;
+const kv = (o, as, note) => `<div class="kv">${Object.entries(o).map(([k, v]) => { const n = note && note(k); return `<span ${cp(k)}>${esc(k)}${n ? `<small class="vn">${esc(n)}</small>` : ''}</span><div ${cp(v)}>${esc(v)}${as?.[k] ? `<small>sent as ${esc(as[k])}</small>` : ''}</div>`; }).join('')}</div>`;
 const COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.2V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.2"/></svg>';
 const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Check'}</span>`;
 const list = s => [...s].join(', ') || 'None found';
@@ -265,6 +282,7 @@ const VIEW = {
     return `<h1>Summary</h1><div class="two"><div class="card"><h2>Google Analytics <span class="tag ${g.length ? '' : 'no'}">${g.length ? 'Sending hits' : ids.ga.size ? 'On this page, no hits yet' : 'Not found yet'}</span></h2>${kv({ ...byId(g, ids.ga, 'Measurement ID', 'Properties'), ...(last ? { Consent: last.visit.Consent || 'Not stated in the hit', 'Debug mode': last.visit['Debug mode'] || last.details.debug_mode ? 'On, hits are marked for DebugView' : 'Off', 'Session ID': last.visit['Session ID'] || 'None' } : {}) })}</div>
     <div class="card"><h2>Adobe Analytics <span class="tag ${a.length ? '' : 'no'}">${a.length ? 'Sending hits' : 'No hits yet'}</span></h2>${kv({ ...byId(a, ids.aa, a.length && a.every(h => h.sdk) ? 'Datastream' : 'Report suite', 'Report suites and datastreams'), ...(lastA ? { 'Sent with': [...new Set(a.map(h => h.sdk ? 'Web SDK' : 'AppMeasurement'))].join(', '), 'Experience Cloud ID': lastA.visit['Experience Cloud ID'] || 'Not in the hit' } : {}) })}</div></div>
     <div class="three">${card('Google Tag Manager', ids.gtm, 'Container ID')}${card('Google Ads', ids.ads, 'Conversion ID')}${card('Adobe Tags', ids.dtm, 'Property')}</div>
+    <div class="card"><h2>Adobe variable names</h2>${Object.keys(names).length ? `<div class="fl" style="grid-template-columns:1fr auto auto"><b>${esc(namesFile || 'Loaded')}</b><span class="mut">${Object.keys(names).length} names</span><button class="btn" data-do="dropnames">Remove</button></div>` : '<p class="mut">Adobe sends numbers like eVar1 and prop3. Load your SDR to see what each one means, or TagWeft will guess from the values. A file is two columns: the variable and its name.</p><span class="row"><button class="btn main" data-do="loadnames">Load names</button><button class="btn" data-do="examplenames">Download example</button></span>'}</div>
     <div class="card"><h2>Other tools <button class="btn" data-do="tools">Add a tool</button></h2>${others.length ? kv(Object.fromEntries(others)) : '<div class="tally mut">None seen. TagWeft knows ' + esc(BUILT_IN.slice(0, -1).join(', ') + ' and ' + BUILT_IN.at(-1)) + '. You can add any other tool.</div>'}</div>
     ${hits.length ? `<div class="two"><div class="card"><h2>Events on this visit</h2>${kv(ev)}</div><div class="card"><h2>Checks <span class="tag ${wrong.length ? 'bad' : ''}">${wrong.length ? wrong.length + ' to look at' : 'Nothing found'}</span></h2><div class="kv" style="grid-template-columns:1fr">${wrong.slice(0, 8).map(f => `<div>${esc(f.title)}</div>`).join('') || '<div>No problems in the hits so far.</div>'}${wrong.length > 8 ? `<span>and ${wrong.length - 8} more</span>` : ''}</div></div></div>` : none()}`;
   },
@@ -280,11 +298,11 @@ const VIEW = {
     const starts = new Set(vis.filter((h, i) => i && h.load !== vis[i - 1].load)), cls = h => (h.n === st.sel ? 'sel ' : '') + (starts.has(h) ? 'nv ' : '');
     const body = rows.map(([g, k, v]) => {
       const head = g === g0 ? '' : `<tr class="g"><td>${esc(g)}</td>${vis.map(() => '<td></td>').join('')}</tr>`; g0 = g;
-      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–')  : k === 'Page address' ? esc(short(y, sites)) : cellText(y, q)}</td>`).join('')}</tr>`;
+      return head + `<tr><td data-c="${esc(k)}" title="${esc(k)}">${esc(k)}${vName(k) ? `<small class="vn">${esc(vName(k))}</small>` : ''}</td>${v.map((y, i) => `<td ${y ? `data-c="${esc(y)}" title="Click to copy: ${esc(y)}${vis[i].sentAs?.[k] ? `\nSent as ${esc(vis[i].sentAs[k])}` : ''}"` : ''} class="${cls(vis[i])}${k === 'After page opened' && late.has(vis[i].n) ? 'late ' : ''}${y == null ? 'e' : vis[i].sentAs?.[k] ? 'via' : ''}">${y == null ? (vis[i].sentAs?.[k] ? `empty (${esc(vis[i].sentAs[k])})` : '–')  : k === 'Page address' ? esc(short(y, sites)) : cellText(y, q)}</td>`).join('')}</tr>`;
     }).join('');
     const h = vis.find(y => y.n === st.sel);
     return `${bar}${tools(both)}<div class="split"><div class="grid"><table><thead><tr><th>Detail</th>${vis.map(y => `<th data-n="${y.n}" tabindex="0" class="${cls(y)}${flag.has(y.n) ? 'f' : ''}" title="Open ${esc(y.event)}
-Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}${g === 'Products' && h.items.length > 1 ? ` (${h.items.length})` : ''}</h3>${g === 'Products' ? goods(h) : kv(o, h.sentAs)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
+Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\nA new page opened here' : ''}"><button class="cph" data-hit="${y.n}" title="Copy this hit" aria-label="Copy hit ${y.n}">${COPY}</button>${esc(y.event)}<small>${both ? y.tool + ', hit' : 'Hit'} ${y.n}, ${clock(y.t)}${late.has(y.n) ? ', <b>late</b>' : ''}</small>${many ? `<small class="id" title="${esc(y.ids.join(', '))}">${esc(y.ids[0] || (y.tool === 'Google' || y.tool === 'Adobe' ? 'no ID' : y.host))}${y.ids.length > 1 ? ` +${y.ids.length - 1}` : ''}</small>` : ''}</th>`).join('')}</tr></thead><tbody>${body || `<tr><td>Nothing matches</td></tr>`}</tbody></table></div>${h ? `<div class="side"><div class="top"><span>${esc(h.event)}</span><button class="x" data-n="0" aria-label="Close">×</button></div><div class="cps"><button class="btn" data-hit="${h.n}">Copy this hit</button><button class="btn" data-sent="${h.n}">Copy as sent</button><button class="btn" data-report="${h.n}">Report</button>${layer.some(x => x.t < h.t) ? `<button class="btn" data-before="${h.n}">Data layer before</button>` : ''}</div>${[...wrong, ...planFaults()].filter(f => f.n === h.n).map(f => `<div class="fl" style="grid-template-columns:1fr"><div>${lvl(f)} <b>${esc(f.title)}</b><p>${esc(f.why)}</p></div></div>`).join('')}${GROUPS.map(([g, get]) => { const o = get(h); return Object.keys(o).length ? `<h3>${g}${g === 'Products' && h.items.length > 1 ? ` (${h.items.length})` : ''}</h3>${g === 'Products' ? goods(h) : kv(o, h.sentAs, (g === 'eVars and props' || g === 'List variables') ? k => varNote(h, k) : null)}` : ''; }).join('')}<details><summary>Exactly as sent</summary><div class="kv">${h.raw.map(([k, v]) => `<span>${esc(k)}</span><div ${cp(v)}>${esc(v)}</div>`).join('')}</div></details></div>` : ''}</div>`;
   },
   tests() {
     const all = overall(tests, saved ? Math.max(0, ...tests.map(t => t.load)) : load), run = all.filter(t => !t.flag), flags = all.filter(t => t.flag), quiet = [...products].filter(p => !all.some(t => t.p && (t.p === p || t.p.startsWith(p + ' ')))).sort();
@@ -413,7 +431,7 @@ async function openReport(n) {
   try { shot = await (await fetch(await chrome.tabs.captureVisibleTab((await chrome.windows.getCurrent()).id, { format: 'png' }))).blob(); } catch { /* the text still works */ }
   const ua = navigator.userAgentData, browser = `${ua?.brands?.find(b => /Chrome|Edge/.test(b.brand))?.brand || 'Chrome'} ${ua?.brands?.find(b => /Chrom|Edge/.test(b.brand))?.version || ''} on ${ua?.platform || 'computer'}`;
   const last = layer.filter(x => x.t < h.t && x.src !== 'digitalData' && x.src !== 'utag_data').at(-1);
-  $('#rtext').value = report(h, [...wrong, ...planFaults()].filter(f => f.n === n), new Date(h.t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' }), browser, last && `${last.src}: ${JSON.stringify(last.value, null, 2)}`);
+  $('#rtext').value = report(h, [...wrong, ...planFaults()].filter(f => f.n === n), new Date(h.t).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' }), browser, last && `${last.src}: ${JSON.stringify(last.value, null, 2)}`, exportLabel);
   const img = $('#rpic'); URL.revokeObjectURL(img.src); img.hidden = !shot; if (shot) img.src = URL.createObjectURL(shot);
   $('#rcopypic').disabled = $('#rsavepic').disabled = !shot; $('#rsaid').textContent = '';
   $('#report').showModal();
@@ -435,6 +453,22 @@ $('#oform').onsubmit = e => {
 };
 $('#olist').onclick = e => { const b = e.target.closest('[data-drop]'); if (b) { own.splice(+b.dataset.drop, 1); keepOwn(); listOwn(); } };
 // A saved visit takes the place of the live list. The live list waits untouched, and comes back after.
+// A two-column file: variable, friendly name. Anything that is not a real Adobe variable is ignored.
+function readNames(rows) {
+  const out = {};
+  for (const line of rows.slice(0, 2000)) { const [a, b] = line; const k = canon(String(a || '').trim()); const n = String(b || '').trim().slice(0, 120); if (VARRE.test(k) && n) out[k] = n; }
+  return out;
+}
+$('#names').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    if (f.size > 2e6) throw new Error('That file is too large.');
+    const text = await f.text(), rows = text.split(/\r?\n/).filter(Boolean).map(l => { const c = l.split(/[,\t;]/); return [c[0], c.slice(1).join(' ')]; });
+    const map = readNames(rows);
+    if (!Object.keys(map).length) { say('No Adobe variables found in that file. Use two columns: the variable (eVar1) and its name.'); return; }
+    names = map; namesFile = f.name; chrome.storage.local.set({ names: { map: rows, file: f.name } }); say(`${Object.keys(map).length} variable names loaded.`); draw();
+  } catch (x) { say(x.message); }
+};
 $('#visit').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
@@ -529,7 +563,7 @@ async function picture(toClipboard) {
 }
 function excel() {
   const vis = shown();
-  const rows = [['Group', 'Detail', ...vis.map(h => `${h.n}. ${h.event}`)], ['', 'Seconds since first hit', ...vis.map(h => (h.at / 1000).toFixed(1))], ...table(vis).filter(([g, k]) => !(g === 'Timing' && k === 'Since first hit')).map(([g, k, v]) => [g, k, ...v])];
+  const rows = [['Group', 'Detail', ...vis.map(h => `${h.n}. ${h.event}`)], ['', 'Seconds since first hit', ...vis.map(h => (h.at / 1000).toFixed(1))], ...table(vis).filter(([g, k]) => !(g === 'Timing' && k === 'Since first hit')).map(([g, k, v]) => [g, exportLabel(k), ...v])];
   const f = wrong.filter(y => vis.some(h => h.n === y.n));
   const file = workbook([{ name: 'Network', rows, freeze: 2, widths: [18, 26, ...vis.map(() => 28)] }, { name: 'Checks', rows: [['Level', 'What', 'Why', 'Hit'], ...f.map(y => [y.level === 'bad' ? 'Fix' : 'Check', y.title, y.why, y.n])], widths: [10, 44, 70, 8] }, ...(tests.length ? [{ name: 'Experiments', rows: [['Product', 'Test', 'Test ID', 'Version', 'Version ID', 'Kind', 'Page'], ...tests.map(t => [t.p || t.by || '', testName(t), t.id, version(t), t.vid, t.flag ? 'Flag' : 'Test', t.page])], widths: [20, 36, 20, 28, 20, 8, 50] }] : []), ...(layer.length ? [{ name: 'Data layer', rows: [['Before hit', 'From', 'Entry', 'Name', 'Value'], ...layer.slice(-300).flatMap(x => { const h = hits.find(y => y.t > x.t); return Object.entries(flatten(x.value)).slice(0, 300).map(([k, v]) => [h ? h.n : '', x.src, x.title, k, v]); })], widths: [10, 18, 30, 40, 60] }] : [])]);
   save(file, 'xlsx');
@@ -559,7 +593,7 @@ document.addEventListener('click', e => {
   else if (d === 'clearall') { st.pop = ''; clear(); st.prop = ''; st.tool = 'All'; draw(); }
   else if (d === 'clearlayer') { layer = []; say('Data layer cleared. New pushes will still show.'); draw(); }
   else if (d === 'excel') { st.pop = ''; draw(); excel(); }
-  else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown())], { type: 'text/csv' }), 'csv'); }
+  else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown(), exportLabel)], { type: 'text/csv' }), 'csv'); }
   else if (d === 'load') $('#file').click();
   else if (d === 'update') update();
   else if (d === 'openvisit') { st.pop = ''; draw(); $('#visit').click(); }
@@ -572,6 +606,9 @@ document.addEventListener('click', e => {
   else if (d === 'from') save(planFrom(hits), 'xlsx', 'tag plan');
   else if (d === 'result') save(results(verdict), 'xlsx', 'tag plan result');
   else if (d === 'unload') { plan = null; planName = ''; chrome.storage.local.remove('plan'); draw(); }
+  else if (d === 'loadnames') { $('#names').click(); }
+  else if (d === 'dropnames') { names = {}; namesFile = ''; chrome.storage.local.remove('names'); draw(); }
+  else if (d === 'examplenames') { save(new Blob(['variable,name\r\neVar1,Page name\r\neVar5,Customer type\r\nprop3,Internal search\r\nlist2,Product categories\r\nhier1,Site hierarchy\r\n'], { type: 'text/csv' }), 'csv', 'variable-names'); }
   else if (e.target.closest('[data-only]')) { st.only = e.target.closest('[data-only]').dataset.only; draw(); }
   else if (d === 'png' || d === 'copypng') picture(d === 'copypng');
   else if (d === 'reload') chrome.tabs.reload(tab);
@@ -609,11 +646,12 @@ setInterval(async () => {
 
 /* ---------- Start ---------- */
 chrome.storage.session.onChanged.addListener(c => { if (c.tab?.newValue != null) connect(c.tab.newValue); });
-const stored = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen', 'rules']);
+const stored = await chrome.storage.local.get(['keep', 'lock', 'plan', 'own', 'reopen', 'rules', 'names']);
 if (stored.reopen) { if (stored.reopen.view in VIEW) st.view = stored.reopen.view; chrome.storage.local.remove('reopen'); }
 if (Array.isArray(stored.own)) own = stored.own;
 if (Array.isArray(stored.rules)) rules = stored.rules.map(goodRule).filter(Boolean);
 if (stored.plan) try { plan = readPlan(stored.plan.rows); planName = stored.plan.name; } catch { /* an unusable plan is left out */ }
+if (stored.names && typeof stored.names.map === 'object') { names = readNames(stored.names.map); namesFile = String(stored.names.file || ''); }
 if (stored.keep === false) st.keep = false;
 if (stored.lock === false) st.lock = false;
 draw();
