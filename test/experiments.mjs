@@ -1,5 +1,5 @@
 // Quick tests of the experiment readers and saved visits: node experiments.mjs
-import assert from 'assert';import{fromRequest,fromHit,named,note,overall,productOf,carries,version}from'../extension/experiments.js';import{pack,unpack}from'../extension/visit.js';import{parseHit,check}from'../extension/hits.js';
+import assert from 'assert';import{fromRequest,fromHit,monetateIn,named,note,overall,productOf,carries,version}from'../extension/experiments.js';import{pack,unpack}from'../extension/visit.js';import{parseHit,check}from'../extension/hits.js';
 const J=JSON.stringify,brief=l=>l.map(t=>`${t.p}|${t.name||t.id}|${version(t)}${t.flag?'|flag':''}`);
 assert.deepEqual(brief(fromRequest('https://events.launchdarkly.com/events/bulk/c1',J([{kind:'feature',key:'new-cart',variation:1,variationName:'big',value:true,reason:{inExperiment:true}},{kind:'summary',features:{beta:{counters:[{value:false,variation:0}]}}}]))),['LaunchDarkly|new-cart|big','LaunchDarkly|beta|false|flag']);
 assert.deepEqual(brief(fromRequest('https://prodregistryv2.org/v1/rgstr?k=1',J({events:[{eventName:'statsig::experiment_exposure',metadata:{config:'price',ruleID:'r1'}},{eventName:'statsig::gate_exposure',metadata:{gate:'g',gateValue:'true'}}]}))),['Statsig|price|r1','Statsig|g|on|flag']);
@@ -16,6 +16,14 @@ const hit=(u,b)=>parseHit(u,b).flatMap(h=>brief(fromHit(h)));
 assert.deepEqual(hit('https://api2.amplitude.com/2/httpapi',J({api_key:'k',events:[{event_type:'$exposure',event_properties:{flag_key:'cart',variant:'treatment'}}]})),['|cart|treatment']);
 assert.deepEqual(hit('https://api.mixpanel.com/track','data='+encodeURIComponent(J([{event:'$experiment_started',properties:{token:'t','Experiment name':'E','Variant name':'B'}}]))),['|E|B']);
 assert.deepEqual(hit('https://a.sc.omtrdc.net/b/ss/a/1/J/s1?AQB=1&pageName=p&tnta=123:1:0|2,124:0:0|1&AQE=1'),['Adobe Target|123|1','Adobe Target|124|0']);
+// Monetate, the ways its own guides show: Adobe list, Google event, its answer kept in the page
+const mh=(u,b,on)=>parseHit(u,b).flatMap(h=>brief(fromHit(h,on))),aa=q=>'https://a.sc.omtrdc.net/b/ss/a,b/1/J/s1?AQB=1&'+new URLSearchParams(q)+'&AQE=1';
+assert.deepEqual(mh(aa({pe:'lnk_o',pev2:'Monetate',v50:'Winter-Sale_217022:Experiment|PDP size_31882:B'})),['Monetate|Winter-Sale|Experiment','Monetate|PDP size|B']);
+assert.deepEqual(mh(aa({pageName:'p',l2:'A/B-Test_217022:A-control,Two_31882:Control'})),['Monetate|A/B-Test|A-control','Monetate|Two|Control']);assert.deepEqual(mh(aa({pageName:'p',v9:'Hero_31882:Big picture'})),[]);assert.deepEqual(mh(aa({pageName:'p',v9:'Hero_31882:Big picture'}),'',true),['Monetate|Hero|Big picture']);
+assert.deepEqual(mh(aa({pe:'lnk_o',pev2:'Monetate',v50:'My hero:Version B'})),['Monetate|My hero|Version B']);
+for(const q of[{products:';shoe_12345:Experiment'},{v1:'shoe_12345:M'},{v1:'shoe_12345'},{v1:'12:30'},{pageName:'x_12345:Control'}])assert.deepEqual(mh(aa(q)),[],J(q));
+assert.deepEqual(mh('https://a.com/g/collect?v=2&tid=G-A1&en=Winter-Sale_217022&ep.event_category=Monetate&ep.event_label=Experiment'),['Monetate|Winter-Sale|Experiment']);
+assert.deepEqual(brief(monetateIn({a:[{impressionReporting:[{experience_id:5,experience_label:'hero',experience_name:'Hero',variant_label:'B',is_control:false}]}],c:[{id:217022,key:'Sale_217022',split:'Experiment'}],d:'X_4455:Control'})).sort(),['Monetate|Hero|B','Monetate|Sale|Experiment','Monetate|X|Control']);
 // one line per test, even when two sources name it; a change is kept
 const l=[],at={load:1,page:'https://x.co/a',t:1};note(l,{p:'',id:'e1',name:'',vid:'2',vname:''},{...at,n:3});note(l,{p:'GrowthBook',id:'e1',name:'Hero',vid:'2',vname:'Big'},at);note(l,{p:'',id:'e1',name:'',vid:'2',vname:''},at);
 assert.equal(l.length,1);assert.equal(l[0].p,'GrowthBook');assert.equal(version(l[0]),'Big');assert.equal(l[0].n,3);assert.equal(l[0].was,'');assert.equal(note(l,{p:'GrowthBook',id:'e1',name:'Hero',vid:'2',vname:'Big'},at),false);

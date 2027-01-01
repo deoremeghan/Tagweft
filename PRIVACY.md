@@ -10,7 +10,7 @@ TagWeft shows the analytics messages ("hits") that a website sends. To do that i
 
 - the address and title of the page
 - the addresses and contents of requests the page makes to analytics and advertising tools, and to tools you add yourself
-- which A/B tests and personalisation the visitor is in, as the testing tools on the page or their messages say
+- which A/B tests and personalisation the visitor is in, as the testing tools on the page, their messages or the data the page keeps in memory say
 - the page's data layer (such as `dataLayer`), which it reads and never changes
 
 With "Lock to tab" off, the tab is the one you are looking at. What a website puts in its hits is up to that website. It can include visitor numbers, page addresses, order details or, by mistake, personal details such as an email address.

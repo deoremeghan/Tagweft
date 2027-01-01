@@ -7,7 +7,7 @@ export function pack(v, hideMail) {
   const sent = [], by = new Map();
   for (const h of v.hits) {
     let g = by.get(h.req);
-    if (!g) { g = { url: m(h.url), body: m(h.body || ''), form: !!h.form, t: h.t, at: h.at, since: h.since, took: h.took, load: h.load, state: h.state, status: h.status, seenOn: m(h.seenOn || ''), first: false, n: [] }; by.set(h.req, g); sent.push(g); }
+    if (!g) { g = { url: m(h.url), body: m(h.body || ''), form: !!h.form, t: h.t, at: h.at, since: h.since, took: h.took, load: h.load, state: h.state, status: h.status, seenOn: m(h.seenOn || ''), first: false, gone: h.gone || [], n: [] }; by.set(h.req, g); sent.push(g); }
     g.n.push(h.n); if (h.first) g.first = true;
   }
   return JSON.stringify({ kind: KIND, format: 1, version: v.version, savedAt: new Date().toISOString(), hiddenEmails: !!hideMail, page: deep(v.page), load: v.load, own: v.own, ids: v.ids, products: v.products, sent, layer: deep(v.layer.map(({ src, t, value, title, site }) => ({ src, t, value, title, site }))), tests: deep(v.tests) });
@@ -25,7 +25,7 @@ export function unpack(text) {
     try {
       if (!web(s(g.url, 1e6))) throw 0;
       const body = s(g.body, 5e6), nums = l(g.n).filter(Number.isInteger), got = parseHit(g.url, body, g.form === true, own).slice(-(nums.length || 1));
-      got.forEach((h, i) => { const no = nums[i] > 0 ? nums[i] : next; next = Math.max(next, no + 1); hits.push({ ...h, url: g.url, body, req: 'saved' + hits.length, form: g.form === true, n: no, at: n(g.at), t: n(g.t), since: Number.isFinite(g.since) ? g.since : null, took: Number.isFinite(g.took) ? g.took : undefined, load: n(g.load), host: new URL(g.url).hostname, seenOn: s(g.seenOn), state: STATES.includes(g.state) ? g.state : 'unsure', status: n(g.status) || '', first: i === 0 && g.first === true }); });
+      const gone = l(g.gone).map(x => s(x, 100)); got.forEach((h, i) => { if (gone.length) { h.ids = h.ids.filter(x => !gone.includes(x)); h.gone = gone; } const no = nums[i] > 0 ? nums[i] : next; next = Math.max(next, no + 1); hits.push({ ...h, url: g.url, body, req: 'saved' + hits.length, form: g.form === true, n: no, at: n(g.at), t: n(g.t), since: Number.isFinite(g.since) ? g.since : null, took: Number.isFinite(g.took) ? g.took : undefined, load: n(g.load), host: new URL(g.url).hostname, seenOn: s(g.seenOn), state: STATES.includes(g.state) ? g.state : 'unsure', status: n(g.status) || '', first: i === 0 && g.first === true }); });
     } catch { skipped++; }
   }
   if (new Set(hits.map(h => h.n)).size !== hits.length) hits.forEach((h, i) => { h.n = i + 1; });

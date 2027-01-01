@@ -3,7 +3,7 @@ import { workbook } from './xlsx.js';
 import { fullName, idName, BUILT_IN } from './vendors.js';
 import { pageLayers, added, changes, flatten, titleOf } from './layer.js';
 import { loadPlan, readPlan, judge, saysWrong, example, planFrom, results } from './plan.js';
-import { pageTests, productOf, PRODUCTS, carries, fromRequest, fromHit, named, note, overall, testName, version } from './experiments.js';
+import { pageTests, productOf, PRODUCTS, carries, fromRequest, fromHit, monetateIn, named, note, overall, testName, version } from './experiments.js';
 import { pack, unpack as openVisit } from './visit.js';
 
 const MAX = 500, RULE = 1, APP = chrome.runtime.getManifest();
@@ -55,7 +55,7 @@ function addId(id) {
 chrome.webRequest.onBeforeRequest.addListener(d => {
   if (d.tabId !== tab || saved) return;
   noteTag(d.url);
-  const made = productOf(d.url); if (made && !products.has(made)) { products.add(made); later(); }
+  addProduct(productOf(d.url));
   if (carries(d.url)) { const at = here(undefined, d.timeStamp); bodyOf(d).then(b => addTests(fromRequest(d.url, b), at)).catch(() => {}); }
   if (!isHit(d.url, own)) return;
   const known = byRequest.get(d.requestId);
@@ -83,15 +83,17 @@ chrome.webRequest.onBeforeRequest.addListener(d => {
 const bodyOf = async d => isPacked(d) ? new Response(new Blob(d.requestBody.raw.map(p => p.bytes)).stream().pipeThrough(new DecompressionStream('gzip'))).text() : text(d);
 const here = (n, t) => ({ load, t: t || Date.now(), page: page.url, n });
 function addTests(list, at) { if (saved) return; let any = false; for (const t of list) any = note(tests, t, at) || any; if (any) later(); }
-function readTests(h) { addTests(fromHit(h), { load: h.load, t: h.t, page: h.page['Page address'] || h.seenOn, n: h.n }); }
-let asking = false;
+function readTests(h) { addTests(fromHit(h, products.has('Monetate')), { load: h.load, t: h.t, page: h.page['Page address'] || h.seenOn, n: h.n }); }
+// Monetate is often noticed after the first hits: those are read once more
+function addProduct(p) { if (!p || products.has(p)) return; products.add(p); if (p === 'Monetate') hits.filter(h => h.load === load).forEach(readTests); later(); }
+let asking = false, asked = 0;
 async function askPage() {
   if (tab == null || !page.ok || page.gone || saved || asking) return;
   asking = true; const turn = layerTurn, at = here();
   try {
-    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: pageTests });
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: 'MAIN', func: pageTests, args: [asked++ % 5 < 2] });
     if (turn !== layerTurn || saved || !r?.result) return;
-    for (const u of r.result.scripts) { const p = productOf(u); if (p && !products.has(p)) { products.add(p); later(); } }
+    for (const u of r.result.scripts) addProduct(productOf(u));
     addTests(r.result.tests, at);
   } catch { /* the page is changing or closed */ } finally { asking = false; }
 }
@@ -144,7 +146,7 @@ async function readLayer(hitTime) {
     for (const [src, x] of Object.entries(r.result)) {
       const old = layerKnown[src]; layerKnown[src] = x;
       const more = x.list ? added(old?.all || [], x.all) : x.all;
-      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); addTests(named(Array.isArray(value) && value[0] === 'event' ? value[2] : value), here()); any = true; });
+      more.forEach(s => { const value = !x.list && old ? changes(old.last, s) : JSON.parse(s); layer.push({ id: layerId++, src, t: now, value, title: x.list ? titleOf(value) : old ? 'changed' : 'whole object', site: page.url }); addTests([...monetateIn(value, products.has('Monetate')), ...named(Array.isArray(value) && value[0] === 'event' ? value[2] : value)], here()); any = true; });
     }
     if (layer.length > 1000) layer = layer.slice(-1000);
     if (any) later();
@@ -211,6 +213,21 @@ const inTool = h => st.tool === 'All' ? !h.ad || onlyAds() : st.tool === 'Ads' ?
 const shown = () => hits.filter(h => !st.hide.has(h.event) && inTool(h) && (!st.prop || h.ids.includes(st.prop)));
 const perId = l => { const o = {}; l.forEach(h => h.ids.forEach(x => { o[x] = (o[x] || 0) + 1; })); return o; };
 // Every property seen: with several, each gets its own count
+// What can be cleared on its own: every property, and tools that name none
+const piles = () => { const m = new Map(); for (const h of hits) for (const x of h.ids.length ? h.ids : ['']) { const k = `${h.tool}|${x}`, o = m.get(k) || { k, tool: h.tool, id: x, n: 0 }; o.n++; m.set(k, o); } return [...m.values()].sort((a, b) => (b.id === st.prop) - (a.id === st.prop) || a.tool.localeCompare(b.tool) || a.id.localeCompare(b.id)); };
+// One Adobe hit can go to several properties. It leaves the one that is cleared and stays in the others.
+function clearOne(k) {
+  const o = piles().find(x => x.k === k); if (!o) return;
+  hits = hits.filter(h => {
+    if (h.tool !== o.tool || (o.id ? !h.ids.includes(o.id) : h.ids.length)) return true;
+    if (h.ids.length < 2) return false;
+    h.ids = h.ids.filter(x => x !== o.id); h.gone = [...h.gone || [], o.id]; return true;
+  });
+  if (st.prop === o.id) st.prop = '';
+  if (st.tool !== 'All' && !hits.some(inTool)) st.tool = 'All';
+  if (!hits.some(h => h.n === st.sel)) st.sel = null;
+  say(`Cleared ${o.id || o.tool}. ${hits.length} ${hits.length === 1 ? 'hit' : 'hits'} left.`);
+}
 const byId = (l, set, one, many) => { const c = perId(l), all = [...new Set([...set, ...Object.keys(c)])]; return all.length < 2 ? { [one]: all[0] || 'None found', 'Hits seen': l.length } : { [many]: `${all.length} on this page`, ...Object.fromEntries(all.map(x => [x, `${c[x] || 0} ${c[x] === 1 ? 'hit' : 'hits'}`])) }; };
 
 const VIEW = {
@@ -226,7 +243,7 @@ const VIEW = {
   },
   network() {
     const names = [...new Set(hits.filter(inTool).map(h => h.event))].sort(), q = st.q.trim().toLowerCase(), vis = shown(), late = new Set(wrong.filter(f => f.late).map(f => f.n)), flag = new Set([...wrong.map(f => f.n), ...planFaults().map(f => f.n)]);
-    const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length && !saved ? '' : 'disabled'}>Clear</button><button class="btn" data-do="save" aria-haspopup="true">Save or open ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button><hr><button data-do="savevisit" ${hits.length ? '' : 'disabled'}><b>Save this visit</b>To open in TagWeft later, or send to a colleague</button><button data-do="openvisit"><b>Open a saved visit</b>See it just as it was</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
+    const bar = `<h1>Network</h1>${dropped ? `<div class="note">Only the last ${MAX} hits are kept.</div>` : ''}<div class="bar"><input id="q" placeholder="Search names and values" aria-label="Search names and values" value="${esc(st.q)}"><button class="btn ${st.hide.size ? 'act' : ''}" data-do="filter" ${hits.length ? '' : 'disabled'}>Filter events${st.hide.size ? ` (${names.filter(n => !st.hide.has(n)).length} of ${names.length})` : ''}</button><button class="btn" data-do="clear" ${hits.length && !saved ? '' : 'disabled'} ${piles().length > 1 ? 'aria-haspopup="true">Clear ▾' : '>Clear'}</button><button class="btn" data-do="save" aria-haspopup="true">Save or open ▾</button>${st.pop === 'save' ? `<div class="pop menu"><button data-do="excel" ${vis.length ? '' : 'disabled'}><b>Excel</b>Hits side by side, and the checks</button><button data-do="csv" ${vis.length ? '' : 'disabled'}><b>CSV</b>One row per hit, to filter or pivot</button><button data-do="png"><b>Picture</b>This window as you see it</button><button data-do="copypng"><b>Copy picture</b>To paste in a chat or ticket</button><hr><button data-do="savevisit" ${hits.length ? '' : 'disabled'}><b>Save this visit</b>To open in TagWeft later, or send to a colleague</button><button data-do="openvisit"><b>Open a saved visit</b>See it just as it was</button></div>` : ''}${st.pop === 'clear' ? `<div class="pop menu clr">${piles().map(o => `<button data-clear="${esc(o.k)}"><b>${esc(o.id || o.tool)}</b>${o.id ? esc(o.tool) + ', ' : ''}${o.n} ${o.n === 1 ? 'hit' : 'hits'}</button>`).join('')}<hr><button data-do="clearall"><b>Everything</b>All hits, the data layer and the tests</button></div>` : ''}${st.pop === 'filter' ? `<div class="pop"><label><input type="checkbox" data-all ${st.hide.size ? '' : 'checked'}><b>All events</b></label>${names.map(n => `<label><input type="checkbox" data-ev="${esc(n)}" ${st.hide.has(n) ? '' : 'checked'}>${esc(n)}<span>${hits.filter(h => h.event === n).length}</span></label>`).join('')}</div>` : ''}</div>`;
     const both = new Set(vis.map(h => h.tool)).size > 1, many = Object.keys(perId(vis)).length > 1;
     if (!hits.length) return bar + none();
     if (!vis.length) return bar + tools(both) + '<div class="empty"><b>All events are hidden</b><p>Tick some under Filter events, or choose another property.</p></div>';
@@ -246,8 +263,8 @@ Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\
     const all = overall(tests, saved ? Math.max(0, ...tests.map(t => t.load)) : load), run = all.filter(t => !t.flag), flags = all.filter(t => t.flag), quiet = [...products].filter(p => !all.some(t => t.p && (t.p === p || t.p.startsWith(p + ' ')))).sort();
     const row = t => `<div class="ex"><div><b ${cp(testName(t))}>${esc(testName(t))}</b>${t.name && t.id ? `<small>ID <span ${cp(t.id)}>${esc(t.id)}</span></small>` : ''}</div><div><b ${cp(version(t))}>${esc(version(t))}</b>${t.vname && t.vid && !t.held ? `<small>ID <span ${cp(t.vid)}>${esc(t.vid)}</span></small>` : ''}${t.was ? `<small class="chg">Changed, it was ${esc(t.was)}</small>` : ''}</div><div>${esc(t.p || t.by || 'Not named')}${t.p ? '' : '<small>Named by the page or a hit</small>'}</div><div><span class="tag ${t.now ? '' : 'no'}">${t.now ? 'On this page' : 'Earlier page'}</span>${t.n && hits.some(h => h.n === t.n) ? `<small><button class="lnk" data-n="${t.n}">hit ${t.n}</button></small>` : ''}</div></div>`;
     const box = (title, l) => `<div class="card"><h2>${title}</h2><div class="ex exh"><span>Test</span><span>Version shown</span><span>Product</span><span>Seen</span></div>${l.map(row).join('')}</div>`;
-    const TIP = { Monetate: 'In Monetate, a custom third-party report can hand the list to the page. It needs this line: <code>window.monetate.campaigns = campaigns;</code>', 'Adobe Target': 'In Adobe Target, switch on the response tokens for activity and experience names, and let the page keep them in <code>ttMETA</code>.' };
-    return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>No tests seen ${hits.length ? 'on these pages' : 'yet'}</b><p>${quiet.length ? 'A testing product is here, but it does not say which version is shown. See below.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'Either no test is running for this visitor, or the product does not tell the page.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span></div>`;
+    const TIP = { Monetate: 'No test name was found in the page, its data layer or its hits. Either this visitor is in no test, or the site does not share it. A custom third-party report in Monetate can share it, with this line: <code>window.monetate.campaigns = campaigns;</code>', 'Adobe Target': 'In Adobe Target, switch on the response tokens for activity and experience names, and let the page keep them in <code>ttMETA</code>.' };
+    return `<h1>Experiments</h1>${run.length ? box('Tests this visitor is in', run) : `<div class="empty"><b>No tests seen ${hits.length ? 'on these pages' : 'yet'}</b><p>${!hits.length && !saved ? 'No hits have been seen either, so this page may have loaded before TagWeft was watching. Tests are often named in the hits. Reload the page to see them.</p><button class="btn" data-do="reload">Reload the page</button><p>' : ''}${quiet.length ? 'A testing product is here, but it does not say which version is shown. See below.' : 'TagWeft looks for the well-known testing products, and for tests named in hits or in the data layer.'}</p></div>`}${flags.length ? box('Feature flags', flags) : ''}${quiet.length ? `<div class="card"><h2>On the page, but no test shared</h2>${quiet.map(p => `<div class="fl" style="grid-template-columns:160px 1fr"><b>${esc(p)}</b><div class="mut">${TIP[p] || 'Either no test is running for this visitor, or the product does not tell the page.'}</div></div>`).join('')}</div>` : ''}<div class="hint" style="margin-top:14px"><span>Each hit also shows its tests, under Experiments near the bottom. TagWeft knows ${PRODUCTS.length + 1} testing products by sight. Not all of them share the version.</span></div>`;
   },
   layer() {
     const q = st.lq.trim().toLowerCase();
@@ -448,14 +465,16 @@ document.addEventListener('click', e => {
   if (one) return copy(hit ? asText(one) : asSent(one), hit ? `Copied hit ${one.n}: ${one.event}` : `Copied hit ${one.n} as sent`);
   // Dragging over part of a value marks it as usual; anything shorter is a click, also right after a double click
   if (c && !st.pop) { if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 24 && getSelection().toString()) return; getSelection().removeAllRanges(); c.classList.add('done'); setTimeout(() => c.classList.remove('done'), 600); const v0 = c.dataset.c; return copy(v0, `Copied: ${v0.length > 60 ? v0.slice(0, 60) + '…' : v0}`); }
+  const pile = e.target.closest('[data-clear]'); if (pile) { st.pop = ''; clearOne(pile.dataset.clear); return draw(); }
   if (tool) { st.tool = tool.dataset.tool; st.prop = ''; return draw(); }
-  if (st.pop && !e.target.closest('.pop') && d !== 'filter' && d !== 'save') { st.pop = ''; if (!v && !n && !d) return draw(); }
+  if (st.pop && !e.target.closest('.pop') && d !== 'filter' && d !== 'save' && d !== 'clear') { st.pop = ''; if (!v && !n && !d) return draw(); }
   if (v) { st.view = v.dataset.v; draw(); }
   else if (d === 'keep') { st.keep = !st.keep; chrome.storage.local.set({ keep: st.keep }); draw(); }
   else if (d === 'lock') { st.lock = !st.lock; chrome.storage.local.set({ lock: st.lock }); draw(); follow(); }
   else if (d === 'debug') setDebug(!st.debug);
   else if (d === 'filter' || d === 'save') { st.pop = st.pop === d ? '' : d; draw(); }
-  else if (d === 'clear') { clear(); draw(); }
+  else if (d === 'clear') { if (piles().length > 1) st.pop = st.pop === d ? '' : d; else { clear(); st.prop = ''; } draw(); }
+  else if (d === 'clearall') { st.pop = ''; clear(); st.prop = ''; st.tool = 'All'; draw(); }
   else if (d === 'excel') { st.pop = ''; draw(); excel(); }
   else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown())], { type: 'text/csv' }), 'csv'); }
   else if (d === 'load') $('#file').click();
