@@ -1,6 +1,6 @@
 # TagWeft: analytics tag debugger
 
-**Version 1.8.0** (1 January 2027). Created by Meghan Deore ([LinkedIn](https://www.linkedin.com/in/deoremeghan), [GitHub](https://github.com/deoremeghan)).
+**Version 1.8.1** (1 January 2027). Created by Meghan Deore ([LinkedIn](https://www.linkedin.com/in/deoremeghan), [GitHub](https://github.com/deoremeghan)).
 
 ## What it is
 

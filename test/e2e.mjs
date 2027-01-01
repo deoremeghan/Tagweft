@@ -33,7 +33,7 @@ const main=()=>p.innerText('main'),shot=n=>p.screenshot({path:`/tmp/tagweft-${n}
 const nav=v=>p.click(`[data-v=${v}]`);const heads=()=>p.$$eval('thead th[data-n]',x=>x.map(y=>[...y.childNodes].find(c=>c.nodeType===3).textContent));
 let shownBy=false,adTab;
 const clr=async()=>{if(await p.$('[data-do=clear]:disabled'))return;await p.click('[data-do=clear]');if(await p.$('[data-do=clearall]'))await p.click('[data-do=clearall]')};
-await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No hits yet/.test(t));shownBy=/TagWeft 1\.8\.0\s+Created by Meghan Deore/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
+await step('empty window explains itself and finds tags already on the page',async()=>{const t=await main();assert(/No hits yet/.test(t));shownBy=/TagWeft 1\.8\.1\s+Created by Meghan Deore/.test(await p.innerText('nav'));assert(/G-TEST000001/.test(t));assert(/GTM-ABC123/.test(t));assert(/On this page, no hits yet/.test(t));await shot('t0-empty')});
 await step('Reload button brings the first hit',async()=>{await p.click('[data-do=reload]');await wait(1200);await nav('network');assert.deepEqual(await heads(),['page_view'])});
 await step('another tab is not mixed in',async()=>{await other.reload();await wait(500);assert.equal((await heads()).length,1)});
 await step('beacon with three events together',async()=>{await site.evaluate(()=>beacon([{en:'view_item',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue ~~ Saree~pr6500~qt1~k0weave~v0Maheshwari'},{en:'scroll','epn.percent_scrolled':'90'},{en:'add_to_cart',cu:'INR','epn.value':'6500',pr1:'idHT-1~nmTissue~pr6500'}]));await wait(500);assert.deepEqual(await heads(),['page_view','view_item','scroll','add_to_cart']);const t=await main();assert(/weave/.test(t)&&/Maheshwari/.test(t)&&/Tissue ~ Saree/.test(t))});
@@ -163,6 +163,18 @@ await step('find a test: a place TagWeft does not know is found, checked, rememb
   await tp.click('[data-do=teach]');await tp.fill('#tq','no such test zz');await tp.keyboard.press('Enter');await wait(1300);assert(/is nowhere in the hits/.test(await tp.innerText('#tnote')));await tp.click('#tclose');
   await tp.reload();await wait(1700);await tp.click('[data-v=tests]');await wait(1600);m=await M();assert(/Places you showed TagWeft/.test(m)&&/AA basket\s+A/.test(m),m);
   while(await tp.$('[data-rule]')){await tp.click('[data-rule]');await wait(150)}assert(!/Places you showed/.test(await M()));
+  await tp.close();await tab.close();await wait(300);
+});
+await step('data layer Clear empties the list but new pushes still show; the empty Network note explains why',async()=>{
+  const tab=await ctx.newPage();await tab.goto('https://dl.example.test/');
+  const sw3=ctx.serviceWorkers().at(-1)||await ctx.waitForEvent('serviceworker');
+  const id=await sw3.evaluate(async()=>(await chrome.tabs.query({})).find(t=>t.url?.includes('dl.example')).id);
+  const[tp]=await Promise.all([ctx.waitForEvent('page'),sw3.evaluate(i=>openFor(i),id)]);await wait(600);
+  await tab.evaluate(()=>{window.dataLayer=window.dataLayer||[];dataLayer.push({event:'promo',id:'X1'});dataLayer.push({event:'nav',id:'X2'})});await wait(1500);
+  const M=()=>tp.innerText('main');
+  await tp.click('[data-v=network]');await wait(200);assert(/No hits yet/.test(await M()));assert(/Data layer still has what is in the page/.test(await M()),await M());
+  await tp.click('[data-v=layer]');await wait(200);assert(/promo/.test(await M()));await tp.click('[data-do=clearlayer]');await wait(300);assert(/No data layer found yet/.test(await M()));assert(/Data layer cleared/.test(await tp.innerText('#toast')));
+  await tab.evaluate(()=>dataLayer.push({event:'after_clear',z:9}));await wait(1500);assert(/after_clear/.test(await M()));assert(!/promo/.test(await M()));
   await tp.close();await tab.close();await wait(300);
 });
 await ctx.close();srv.close();

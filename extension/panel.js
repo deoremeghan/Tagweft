@@ -230,7 +230,7 @@ const lvl = f => `<span class="tag ${f.level}">${f.level === 'bad' ? 'Fix' : 'Ch
 const list = s => [...s].join(', ') || 'None found';
 const none = () => saved ? '<div class="empty"><b>This visit has no hits</b><p>It was saved before any hit was seen.</p></div>' : page.gone ? `<div class="empty"><b>That tab was closed</b><p>Open the website again, then click the TagWeft icon on its tab.</p></div>`
   : !page.ok ? `<div class="empty"><b>Chrome does not let tools look at this page</b><p>Go to a website in that tab, or click the TagWeft icon on another tab.</p></div>`
-  : `<div class="empty"><b>No hits yet</b><p>Hits sent before this window opened can't be seen. Reload the page, or click around on it.</p><span class="row"><button class="btn" data-do="reload">Reload the page</button><button class="btn" data-do="openvisit">Open a saved visit</button></span></div>`;
+  : `<div class="empty"><b>No hits yet</b><p>Hits sent before this window opened can't be seen.${layer.length || tests.length ? ` ${[layer.length && 'Data layer', tests.length && 'Experiments'].filter(Boolean).join(' and ')} still ${layer.length && tests.length ? 'have' : 'has'} what is in the page, because those stay there, but hits happen once and are gone.` : ''} Reload the page, or click around on it.</p><span class="row"><button class="btn" data-do="reload">Reload the page</button><button class="btn" data-do="openvisit">Open a saved visit</button></span></div>`;
 // All means all analytics; ad pixels have a place of their own, unless there is nothing else
 const onlyAds = () => hits.length > 0 && hits.every(h => h.ad);
 const inTool = h => st.tool === 'All' ? !h.ad || onlyAds() : st.tool === 'Ads' ? h.ad : h.tool === st.tool;
@@ -292,7 +292,7 @@ Sent ${(y.at / 1000).toFixed(1)} seconds after the first hit${starts.has(y) ? '\
   },
   layer() {
     const q = st.lq.trim().toLowerCase();
-    const bar = `<h1>Data layer</h1><div class="bar"><input id="lq" placeholder="Search names and values" aria-label="Search the data layer" value="${esc(st.lq)}"></div>`;
+    const bar = `<h1>Data layer</h1><div class="bar"><input id="lq" placeholder="Search names and values" aria-label="Search the data layer" value="${esc(st.lq)}">${layer.length ? '<button class="btn" data-do="clearlayer">Clear</button>' : ''}</div>`;
     if (!layer.length) return bar + `<div class="empty"><b>No data layer found yet</b><p>TagWeft looks for dataLayer, adobeDataLayer, digitalData and utag_data. This page has none of them, or nothing is in them yet.</p></div>`;
     const item = x => {
       const f = flatten(x.value), all = Object.entries(f), hit = q ? all.filter(([k, v]) => k.toLowerCase().includes(q) || v.toLowerCase().includes(q)) : all, open = st.open.has(x.id) || (q && hit.length);
@@ -554,6 +554,7 @@ document.addEventListener('click', e => {
   else if (d === 'filter' || d === 'save') { st.pop = st.pop === d ? '' : d; draw(); }
   else if (d === 'clear') { if (piles().length > 1) st.pop = st.pop === d ? '' : d; else { clear(); st.prop = ''; } draw(); }
   else if (d === 'clearall') { st.pop = ''; clear(); st.prop = ''; st.tool = 'All'; draw(); }
+  else if (d === 'clearlayer') { layer = []; say('Data layer cleared. New pushes will still show.'); draw(); }
   else if (d === 'excel') { st.pop = ''; draw(); excel(); }
   else if (d === 'csv') { st.pop = ''; draw(); save(new Blob([asCsv(shown())], { type: 'text/csv' }), 'csv'); }
   else if (d === 'load') $('#file').click();
